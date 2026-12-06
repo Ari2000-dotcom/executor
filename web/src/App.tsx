@@ -4,13 +4,14 @@ import { api, asError, inr, sgn } from "./api";
 import { useApp } from "./store";
 import { useBook, useFunds } from "./hooks";
 import TradePage from "./pages/TradePage";
+import DeskPage from "./pages/DeskPage";
 import OrdersPage from "./pages/OrdersPage";
 import PositionsPage from "./pages/PositionsPage";
 import AccountPage from "./pages/AccountPage";
 import Toasts from "./components/Toasts";
 import { LoginDialog } from "./components/Dialogs";
 
-type Page = "trade" | "orders" | "positions" | "account";
+type Page = "trade" | "desk" | "orders" | "positions" | "account";
 const KEY = "ex-page";
 
 export default function App() {
@@ -38,8 +39,9 @@ export default function App() {
 
   const links: { id: Page; label: string; badge?: string; alert?: "danger" | "warn" }[] = [
     { id: "trade", label: "Trade" },
+    { id: "desk", label: "Desk", alert: danger ? "danger" : warn ? "warn" : undefined },
     { id: "orders", label: "Orders", badge: openOrders ? String(openOrders) : undefined },
-    { id: "positions", label: "Positions", badge: openPos ? String(openPos) : undefined, alert: danger ? "danger" : warn ? "warn" : undefined },
+    { id: "positions", label: "Positions", badge: openPos ? String(openPos) : undefined },
     { id: "account", label: "Account" },
   ];
 
@@ -116,6 +118,7 @@ export default function App() {
 
       <main className="min-h-0 flex-1 overflow-hidden">
         {visited.includes("trade") && <div className="h-full overflow-y-auto" hidden={page !== "trade"}><TradePage onLogin={() => setLogin(true)} /></div>}
+        {visited.includes("desk") && <div className="h-full" hidden={page !== "desk"}><DeskPage /></div>}
         {visited.includes("orders") && <div className="h-full" hidden={page !== "orders"}><OrdersPage /></div>}
         {visited.includes("positions") && <div className="h-full" hidden={page !== "positions"}><PositionsPage /></div>}
         {visited.includes("account") && <div className="h-full overflow-y-auto" hidden={page !== "account"}><AccountPage /></div>}

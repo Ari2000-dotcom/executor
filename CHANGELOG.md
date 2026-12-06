@@ -4,6 +4,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+### Added
+- **Desk:** positions, working orders and order history on one screen, all live. Side by side on wide screens, stacked on narrow ones.
+- **Auto-fit row density:** the roomiest row size (roomy, compact or tight, never below 30px with 13px text) where every row fits without
+  scrolling; manual override available. Columns merge or drop as a pane gets narrower, so nothing is cut off at the edge.
+- Checks collapsed into one dropdown button so they no longer push the tables down; one filter bar drives both tables.
+- Working orders are pinned to the top of the Orders page.
+
 ## [0.1.0]
 
 ### Added

@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { expiryKey, expiryShort, type Issue } from "../api";
 import { Chip } from "./ui";
 
@@ -93,6 +93,42 @@ export function Checks({ issues, compact }: { issues: Issue[]; compact?: boolean
           </li>
         ))}
       </ul>
+    </div>
+  );
+}
+
+/** The checker as one button with a dropdown, so it does not push the tables down. */
+export function ChecksStrip({ issues }: { issues: Issue[] }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const h = (e: MouseEvent) => { if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false); };
+    document.addEventListener("mousedown", h);
+    return () => document.removeEventListener("mousedown", h);
+  }, []);
+  const danger = issues.filter((i) => i.level === "danger").length, warn = issues.filter((i) => i.level === "warn").length;
+  if (!issues.length) return <span className="flex items-center gap-2 text-xs text-muted"><span className="h-2 w-2 rounded-full bg-up" />Stop losses match your positions</span>;
+  return (
+    <div className="relative" ref={ref}>
+      <button onClick={() => setOpen((o) => !o)} className={`flex h-8 items-center gap-2.5 rounded-[6px] border px-3 text-[13px] ${danger ? "border-down/50 bg-down/10" : "border-line-input bg-panel"} hover:bg-panel2`}>
+        <span className={`h-2 w-2 rounded-full ${danger ? "bg-down" : warn ? "bg-warn-ink" : "bg-accent"}`} />
+        {danger > 0 && <span className="text-down">{danger} need action</span>}
+        {warn > 0 && <span className="text-warn-ink">{warn} to review</span>}
+        <span className="max-w-[320px] truncate text-muted">{issues[0].title}</span><span className="text-muted">▾</span>
+      </button>
+      {open && (
+        <div className="pop absolute left-0 top-full z-30 mt-2 w-[600px] max-w-[92vw] rounded-[10px] border border-line-input bg-panel p-3 shadow-2xl">
+          <ul className="max-h-[60vh] space-y-2 overflow-y-auto">
+            {issues.map((i, n) => (
+              <li key={n} className="flex items-start gap-2 text-[13px]">
+                <span className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${DOT[i.level]}`} />
+                <span className="min-w-0"><span className={i.level === "danger" ? "text-down" : "text-bright"}>{i.title}</span><span className="text-muted"> · {i.symbol}</span>
+                  <span className="block text-xs text-muted">{i.detail}</span></span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
     </div>
   );
 }

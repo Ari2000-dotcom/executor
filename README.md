@@ -16,6 +16,7 @@ Angel One and a React page gives you the order ticket, order book, positions and
   rupee gap between trigger and limit.
 - **Manage fills:** from any completed order: set a stop loss, exit, or partial exit. A partial exit can shrink the stop
   loss to match what is left.
+- **Desk:** positions, working orders and history on one screen. Rows resize to fit, so a whole book is visible without scrolling.
 - **Live book:** prices stream from the market data WebSocket, order updates from the order WebSocket. Positions and
   P&L update live.
 - **Checker:** compares open stop losses with positions (missing, partial, bigger than the position, wrong side,

@@ -121,7 +121,7 @@ a { color: var(--accent); }
 /* broker table: one set of rules so every table breathes the same way */
 .bt { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 13px; }
 .bt th { position: sticky; top: 0; z-index: 10; background: #1b1b1c; color: #b0b0b0; font-size: 11px; font-weight: 500; letter-spacing: .05em; text-transform: uppercase; padding: 11px 16px; border-bottom: 1px solid #333; white-space: nowrap; }
-.bt td { padding: 9px 16px; border-bottom: 1px solid #2f2f30; white-space: nowrap; vertical-align: middle; font-variant-numeric: tabular-nums; }
+.bt td { padding: 10px 16px; border-bottom: 1px solid #2f2f30; white-space: nowrap; vertical-align: middle; font-variant-numeric: tabular-nums; }
 .bt tbody tr:hover td { background: #2d2f31; }
 .bt .r { text-align: right; } .bt .l { text-align: left; }
 .bt tr.grp td { background: #1b1b1c; padding: 7px 16px; font-size: 12px; color: #c4c4c4; border-bottom: 1px solid #333; }
@@ -130,3 +130,13 @@ a { color: var(--accent); }
 .flash-up { animation: fup .5s ease-out; } .flash-down { animation: fdown .5s ease-out; }
 @keyframes fup { from { background: rgba(82,211,184,.28); } to { background: transparent; } }
 @keyframes fdown { from { background: rgba(255,92,92,.28); } to { background: transparent; } }
+
+/* density: row height comes from padding around one or two lines of 13px text */
+.bt[data-d="roomy"] td { padding: 10px 16px; } .bt[data-d="roomy"] th { padding: 12px 16px; }
+.bt[data-d="compact"] td { padding: 9px 12px; } .bt[data-d="compact"] th { padding: 10px 12px; }
+.bt[data-d="tight"] td { padding: 6px 10px; } .bt[data-d="tight"] th { padding: 8px 10px; }
+.bt[data-d="tight"] .mini, .bt[data-d="compact"] .mini { padding: 4px 9px; margin-left: 6px; }
+.bt tr.grp td { padding-top: 7px; padding-bottom: 7px; }
+.bt td.note-inline { max-width: 340px; overflow: hidden; text-overflow: ellipsis; }
+
+.bt td.ins { max-width: 360px; overflow: hidden; text-overflow: ellipsis; }
