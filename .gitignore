@@ -1,0 +1,21 @@
+# build output
+/target
+/web/node_modules
+/web/dist
+/dist-vps
+
+# secrets and local state: never commit these
+.env
+.env.*
+!.env.example
+/data
+
+# machine-specific cargo settings (for example a target dir on another drive)
+/.cargo
+
+# logs, OS and editor files
+*.log
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
