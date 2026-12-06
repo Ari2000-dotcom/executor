@@ -1,0 +1,32 @@
+name: Release
+
+# Push a tag such as v0.1.0 to build the Windows VPS package and attach it to a GitHub release.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  package:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - uses: dtolnay/rust-toolchain@1.90.0
+      - uses: Swatinem/rust-cache@v2
+      - name: Build the package
+        shell: pwsh
+        run: ./scripts/make-package.ps1 -Out dist-vps
+      - name: Zip
+        shell: pwsh
+        run: Compress-Archive -Path dist-vps/* -DestinationPath "Executor-${{ github.ref_name }}-windows.zip"
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: Executor-${{ github.ref_name }}-windows.zip
+          generate_release_notes: true
