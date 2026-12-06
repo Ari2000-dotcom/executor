@@ -48,6 +48,18 @@ export function Seg<T extends string | number>({ items, value, onChange, big }: 
   );
 }
 
+/** A segmented switch that sizes to its labels and never wraps. */
+export function SegInline<T extends string>({ items, value, onChange }: { items: { id: T; label: string; hint?: string }[]; value: T; onChange: (v: T) => void }) {
+  return (
+    <div className="inline-flex h-8 shrink-0 gap-0.5 rounded-[7px] bg-bg p-0.5" role="tablist">
+      {items.map((it) => (
+        <button key={it.id} role="tab" aria-selected={it.id === value} title={it.hint} onClick={() => onChange(it.id)}
+          className={`whitespace-nowrap rounded-[5px] px-3 text-[13px] transition-colors ${it.id === value ? "bg-[#3a3d41] text-bright" : "text-muted hover:bg-panel2 hover:text-text"}`}>{it.label}</button>
+      ))}
+    </div>
+  );
+}
+
 export function Chip({ on, children, onClick }: { on?: boolean; children: ReactNode; onClick?: () => void }) {
   return (
     <button onClick={onClick}

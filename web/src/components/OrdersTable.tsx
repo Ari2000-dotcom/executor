@@ -48,7 +48,7 @@ export default function OrdersTable({ rows, d, width, group = "none", on, empty 
                     <td><span className={`inline-block min-w-[46px] rounded-[4px] px-2 py-[3px] text-center text-xs ${buy ? "bg-up/14 text-up" : "bg-down/14 text-down"}`}>{buy ? "BUY" : "SELL"}</span>
                       {mergeQty && <span className="num ml-2 text-bright">{qtyText}</span>}</td>
                     {!mergeQty && <td className="r text-bright">{qtyText}</td>}
-                    <td><InstrumentCell name={niceName(o)} sub={sub} roomy={roomy} maxW={tier <= 1 ? 340 : tier === 2 ? 270 : 220} /></td>
+                    <td><InstrumentCell row={o} sub={sub} roomy={roomy} maxW={tier <= 1 ? 340 : tier === 2 ? 270 : 220} /></td>
                     {showType && <td className="dim">{KIND[o.ordertype] ?? o.ordertype}</td>}
                     <td className="r">
                       {!showType && <span className="mr-1.5 text-xs text-muted">{KIND[o.ordertype] ?? o.ordertype}</span>}{dash(o.price)}

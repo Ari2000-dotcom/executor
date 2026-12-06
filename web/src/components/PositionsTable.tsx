@@ -38,11 +38,11 @@ function Row({ p, d, tier, on }: { p: Position; d: Density; tier: number; on: Po
   return (
     <tr title={`${p.symbol}${trade ? "  ·  " + trade : ""}`}>
       {tier < 1 && <td>{p.open ? <span className={`inline-block min-w-[54px] rounded-[4px] px-2 py-[3px] text-center text-xs ${p.net > 0 ? "bg-up/14 text-up" : "bg-down/14 text-down"}`}>{p.net > 0 ? "LONG" : "SHORT"}</span> : <span className="text-xs text-muted">Closed</span>}</td>}
-      <td><InstrumentCell name={niceName(p)} sub={[sub, tiny ? "" : trade].filter(Boolean).join("  ·  ")} roomy={roomy} dim={!p.open} maxW={tier === 0 ? 380 : tier === 1 ? 300 : 230} /></td>
+      <td><InstrumentCell row={p} sub={[sub, tiny ? "" : trade].filter(Boolean).join("  ·  ")} roomy={roomy} dim={!p.open} maxW={tier === 0 ? 380 : tier === 1 ? 300 : 230} /></td>
       <td className={`r ${tier >= 1 && p.open ? (p.net > 0 ? "text-up" : "text-down") : "text-bright"}`} title={p.open ? (p.net > 0 ? "Long" : "Short") : "Closed"}>{p.net}{tiny && p.open && <span className="ml-1.5 text-xs text-muted">@ {dash(p.avg)}</span>}</td>
       {!tiny && <td className="r dim">{dash(p.avg)}</td>}
       <td className="r">{p.open ? <Px value={live} className="text-bright" /> : <span className="text-muted">-</span>}</td>
-      <td className={`r ${pnl >= 0 ? "text-up" : "text-down"}`} style={{ fontWeight: 500 }}>{sgn(pnl)}</td>
+      <td className={`r ${pnl >= 0 ? "text-up" : "text-down"}`}>{sgn(pnl)}</td>
       {!narrow && <td className={`r ${pnl >= 0 ? "text-up" : "text-down"}`}>{p.open && cost ? `${pct >= 0 ? "+" : ""}${pct.toFixed(1)}%` : ""}</td>}
       <td className={narrow ? "r" : ""}><Cover p={p} roomy={roomy} short={narrow} /></td>
       <td className="r">{p.open && <><button className="mini" onClick={() => on.addSl(p)}>{tier >= 1 ? "SL" : "Add stop loss"}</button><button className="mini mini-down" onClick={() => on.exit(p)}>Exit</button></>}</td>

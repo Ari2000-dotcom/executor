@@ -117,3 +117,11 @@ type Row = { tradingsymbol?: string; symbol?: string; _under: string; _strike?: 
 /** "NIFTY 25800 CE", "BANKNIFTY FUT" or the plain symbol */
 export const niceName = (r: Row) =>
   r._opt === "CE" || r._opt === "PE" ? `${r._under} ${r._strike ? +r._strike : ""} ${r._opt}` : r._opt === "FUT" ? `${r._under} FUT` : (r.tradingsymbol ?? r.symbol ?? "");
+
+/** The pieces of an instrument's name, so the underlying can be emphasised and the rest kept light. */
+export const nameParts = (r: Row) => {
+  const opt = r._opt === "CE" || r._opt === "PE";
+  return opt ? { under: r._under, strike: r._strike ? String(+r._strike) : "", kind: r._opt }
+    : r._opt === "FUT" ? { under: r._under, strike: "", kind: "FUT" }
+    : { under: r.tradingsymbol ?? r.symbol ?? "", strike: "", kind: "" };
+};

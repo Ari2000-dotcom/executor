@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Seg } from "./ui";
+import { SegInline } from "./ui";
 
 /** How tall rows are. Roomy has two-line cells; compact and tight are one line. No level goes below 30px with 13px text. */
 export type Density = "roomy" | "compact" | "tight";
@@ -38,11 +38,14 @@ export function usePref(key: string, initial: Pref = "auto") {
 
 export function DensityControl({ value, onChange }: { value: Pref; onChange: (p: Pref) => void }) {
   return (
-    <div className="flex items-center gap-2 text-xs text-muted">
-      Rows
-      <div className="w-[260px]">
-        <Seg value={value} onChange={onChange} items={[{ id: "auto", label: "Auto fit" }, { id: "roomy", label: "Roomy" }, { id: "compact", label: "Compact" }, { id: "tight", label: "Tight" }]} />
-      </div>
+    <div className="flex shrink-0 items-center gap-2 text-xs text-muted">
+      <span>Rows</span>
+      <SegInline value={value} onChange={onChange} items={[
+        { id: "auto", label: "Auto", hint: "Picks the roomiest row size that still shows every row without scrolling" },
+        { id: "roomy", label: "Roomy", hint: "Two-line rows" },
+        { id: "compact", label: "Compact", hint: "One line per row" },
+        { id: "tight", label: "Tight", hint: "One line, smallest spacing" },
+      ]} />
     </div>
   );
 }
