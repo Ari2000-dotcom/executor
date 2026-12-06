@@ -13,6 +13,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - **Kite-style tables:** MIS / NRML / CNC product tags, Qty. as filled / total, a live LTP column on open orders, price with
   trigger, status tags, plain column headings, a Total row under Positions and Modify / Cancel / Stop loss / Exit buttons that
   appear on hover. The server streams prices for working orders as well as positions.
+- **Even column grid:** every table uses fixed column widths with one flexible Instrument column, so Open and Executed orders
+  line up; hover buttons float over the row instead of taking a column; the Total row is pinned to the bottom of Positions.
+- Softer text (lighter white, medium weight on the underlying only) and price changes colour the digits instead of boxing them.
 
 ## [0.1.0]
 

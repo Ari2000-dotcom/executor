@@ -10,10 +10,10 @@
   --panel2: #2a2d2e;      /* table headers, hover rows */
   --line: #2b2b2b;        /* workbench borders */
   --line-input: #3c3c3c;  /* control borders */
-  --muted: #a9a9a9;
-  --text: #dcdcdc;
-  --ink2: #c4c4c4;
-  --bright: #ffffff;
+  --muted: #a0a0a0;
+  --text: #d2d2d2;
+  --ink2: #bcbcbc;
+  --bright: #ececec;
   --accent: #3794ff;      /* links, active text */
   --accent-deep: #1177bb; /* button hover */
   --accent-press: #0e639c;/* button fill */
@@ -118,30 +118,34 @@ a { color: var(--accent); }
 .mini { @apply ml-2 rounded-[5px] border border-line-input px-3 py-[6px] text-xs leading-none text-ink2 transition-colors hover:bg-panel2; }
 .mini-down { @apply text-down; }
 
-/* broker table, in the manner of Zerodha Kite: plain headings, faint rules, one line per row, actions on hover */
-.bt { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 13px; }
-.bt th { position: sticky; top: 0; z-index: 10; background: #252526; color: #a9a9a9; font-size: 12px; font-weight: 400; padding: 12px 14px; border-bottom: 1px solid #353536; white-space: nowrap; }
-.bt td { line-height: 20px; padding: 14px 14px; border-bottom: 1px solid #2d2d2e; white-space: nowrap; vertical-align: middle; font-variant-numeric: tabular-nums; }
+/* broker table, in the manner of Zerodha Kite: fixed column grid, plain headings, faint rules, one line per row.
+   Every column except Instrument has a set width, so Open orders and Executed orders line up and spacing is even.
+   Row buttons float over the row on hover instead of taking a column. */
+.bt { width: 100%; table-layout: fixed; border-collapse: separate; border-spacing: 0; font-size: 13px; }
+.bt.fill { height: 100%; }
+.bt th { position: sticky; top: 0; z-index: 10; background: #252526; color: #a0a0a0; font-size: 12px; font-weight: 400; padding: 12px 14px; border-bottom: 1px solid #353536; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bt td { line-height: 20px; padding: 14px 14px; border-bottom: 1px solid #2d2d2e; white-space: nowrap; vertical-align: middle; font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; }
 .bt tbody tr:hover td { background: #2b2d2f; }
-.bt tbody tr.closed td { color: #8f8f8f; }
+.bt tbody tr.closed td { color: #8d8d8d; }
 .bt .r { text-align: right; } .bt .l { text-align: left; }
-.bt tr.grp td { background: #1f1f20; padding: 8px 14px; font-size: 12px; color: #c4c4c4; border-bottom: 1px solid #353536; }
-.bt tr.note td { padding-top: 0; padding-bottom: 10px; font-size: 12px; border-bottom: 1px solid #2d2d2e; }
-.bt td.dim { color: #a9a9a9; }
+.bt tr.grp td { background: #1f1f20; padding: 8px 14px; font-size: 12px; color: #bcbcbc; border-bottom: 1px solid #353536; }
+.bt tr.note td { padding-top: 0; padding-bottom: 10px; font-size: 12px; }
+.bt tr.filler td { padding: 0; border: 0; height: 100%; }
+.bt tr.filler:hover td { background: transparent; }
+.bt td.dim { color: #a0a0a0; }
 .bt tfoot td { position: sticky; bottom: 0; z-index: 10; background: #1f1f20; border-top: 1px solid #353536; border-bottom: 0; padding-top: 12px; padding-bottom: 12px; }
-.bt .acts { display: inline-flex; align-items: center; opacity: 0; transition: opacity .12s; }
-.bt td span, .bt td button { vertical-align: middle; }
-.bt tbody tr:hover .acts, .bt tbody tr:focus-within .acts { opacity: 1; }
+/* hover buttons: a zero-width last column whose content floats over the right end of the row */
+.bt th.act, .bt td.act { width: 0; padding: 0; overflow: visible; position: relative; border-left: 0; }
+.bt .acts { position: absolute; right: 0; top: 0; bottom: 0; display: flex; align-items: center; gap: 6px; padding: 0 14px 0 36px; opacity: 0; pointer-events: none; transition: opacity .12s;
+  background: linear-gradient(90deg, transparent, #2b2d2f 30px); }
+.bt tbody tr:hover .acts, .bt tbody tr:focus-within .acts { opacity: 1; pointer-events: auto; }
 .bt[data-d="roomy"] td { padding-top: 14px; padding-bottom: 14px; }
 .bt[data-d="compact"] td { padding-top: 10px; padding-bottom: 10px; }
 .bt[data-d="tight"] td { padding-top: 6px; padding-bottom: 6px; }
 .bt[data-d="tight"] th, .bt[data-d="compact"] th { padding-top: 9px; padding-bottom: 9px; }
-.bt .mini { padding: 3px 10px; font-size: 12px; line-height: 1; margin-left: 6px; }
-.flash-up { animation: fup .5s ease-out; } .flash-down { animation: fdown .5s ease-out; }
-@keyframes fup { from { background: rgba(82,211,184,.28); } to { background: transparent; } }
-@keyframes fdown { from { background: rgba(255,92,92,.28); } to { background: transparent; } }
+.bt .mini { padding: 3px 10px; font-size: 12px; line-height: 1; margin: 0; background: #2f3133; }
+.bt td span, .bt td button { vertical-align: middle; }
 
-/* density: row height comes from padding around one or two lines of 13px text */
-.bt td.note-inline { max-width: 340px; overflow: hidden; text-overflow: ellipsis; }
-
-.bt td.ins { max-width: 360px; overflow: hidden; text-overflow: ellipsis; }
+.tick-up { animation: tup .7s ease-out; } .tick-down { animation: tdown .7s ease-out; }
+@keyframes tup { from { color: var(--up); } }
+@keyframes tdown { from { color: var(--down); } }

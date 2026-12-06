@@ -30,18 +30,18 @@ function Row({ p, d, tier, on }: { p: Position; d: Density; tier: number; on: Po
   // change against the average price, signed so that it matches the P&L (a short gains when the price falls)
   const chg = p.open && live && p.avg ? ((p.net > 0 ? live - p.avg : p.avg - live) / p.avg) * 100 : null;
   const trade = [p.buyqty > 0 ? `Bought ${p.buyqty} @ ${dash(p.buyavg)}` : "", p.sellqty > 0 ? `Sold ${p.sellqty} @ ${dash(p.sellavg)}` : ""].filter(Boolean).join("  ·  ");
-  const sub = [expiryShort(p._expiry), p.exchange].filter(Boolean).join("  ");
+  const sub = [expiryShort(p._expiry), tier >= 1 ? "" : p.exchange].filter(Boolean).join("  ");
   return (
     <tr className={p.open ? "" : "closed"} title={`${p.symbol}${trade ? "  ·  " + trade : ""}`}>
       {tier < 2 && <td><ProductTag p={p.product} /></td>}
-      <td><InstrumentCell row={p} sub={sub} dim={!p.open} maxW={tier === 0 ? 380 : 300} lead={tier >= 2 ? <ProductTag p={p.product} /> : undefined} /></td>
+      <td><InstrumentCell row={p} sub={sub} dim={!p.open} lead={tier >= 2 ? <ProductTag p={p.product} /> : undefined} /></td>
       <td className={`r ${p.open ? "text-bright" : "text-muted"}`}>{p.net}</td>
       {tier < 2 && <td className="r dim">{dash(p.avg)}</td>}
       <td className="r">{p.open ? <Px value={live} className="text-bright" /> : <span className="text-muted">-</span>}</td>
       <td className={`r ${p.open || pnl ? (pnl >= 0 ? "text-up" : "text-down") : "text-muted"}`}>{sgn(pnl)}</td>
       {tier < 1 && <td className={`r ${chg === null ? "" : chg >= 0 ? "text-up" : "text-down"}`}>{chg === null ? "" : `${chg >= 0 ? "+" : ""}${chg.toFixed(2)}%`}</td>}
-      <td><Cover p={p} label={tier === 0} /></td>
-      <td className="r">{p.open && <span className="acts"><button className="mini" onClick={() => on.addSl(p)}>{tier >= 1 ? "SL" : "Stop loss"}</button><button className="mini mini-down" onClick={() => on.exit(p)}>Exit</button></span>}</td>
+      <td className="r"><Cover p={p} label={tier === 0} /></td>
+      <td className="act">{p.open && <span className="acts"><button className="mini" onClick={() => on.addSl(p)}>{tier >= 1 ? "SL" : "Stop loss"}</button><button className="mini mini-down" onClick={() => on.exit(p)}>Exit</button></span>}</td>
     </tr>
   );
 }
@@ -52,18 +52,22 @@ export default function PositionsTable({ rows, d, width, group = "none", on, emp
   useTickVersion(); // the total follows every tick
   const groups = useMemo(() => groupRows(rows, group, (p) => (group === "under" ? p._under : p._expiry ?? "")), [rows, group]);
   // 0 wide, 1 medium (no Chg.), 2 narrow (no Product and no Avg. columns: the product tag moves into the name cell)
-  const tier = width === 0 || width >= 1000 ? 0 : width >= 800 ? 1 : 2;
+  const tier = width === 0 || width >= 1020 ? 0 : width >= 900 ? 1 : 2;
   // columns before P&L: Product, Instrument, Qty., Avg., LTP (wide) or Instrument, Qty., LTP (narrow)
   const before = tier < 2 ? 5 : 3;
-  const cols = before + 1 + (tier < 1 ? 1 : 0) + 2;
+  const cols = before + 1 + (tier < 1 ? 1 : 0) + 1 + 1; // + P&L, Chg., Stop loss, the floating buttons
   const total = rows.reduce((s, p) => s + livePnl(p), 0);
   const open = rows.filter((p) => p.open).length;
   if (!rows.length) return <Empty>{empty}</Empty>;
   return (
-    <table className="bt" data-d={d}>
+    <table className="bt fill" data-d={d}>
+      <colgroup>
+        {tier < 2 && <col style={{ width: 76 }} />}<col /><col style={{ width: 80 }} />{tier < 2 && <col style={{ width: 90 }} />}
+        <col style={{ width: 96 }} /><col style={{ width: 112 }} />{tier < 1 && <col style={{ width: 88 }} />}<col style={{ width: tier === 0 ? 168 : 110 }} /><col style={{ width: 0 }} />
+      </colgroup>
       <thead><tr>
         {tier < 2 && <th className="l">Product</th>}<th className="l">Instrument</th><th className="r">Qty.</th>{tier < 2 && <th className="r">Avg.</th>}<th className="r">LTP</th>
-        <th className="r">P&amp;L</th>{tier < 1 && <th className="r">Chg.</th>}<th className="l">Stop loss</th><th />
+        <th className="r">P&amp;L</th>{tier < 1 && <th className="r">Chg.</th>}<th className="r">Stop loss</th><th className="act" />
       </tr></thead>
       <tbody>
         {groups.map((g) => {
@@ -77,6 +81,7 @@ export default function PositionsTable({ rows, d, width, group = "none", on, emp
             </Fragment>
           );
         })}
+        <tr className="filler"><td colSpan={cols} /></tr>
       </tbody>
       <tfoot>
         <tr>
