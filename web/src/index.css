@@ -1,0 +1,132 @@
+@import "tailwindcss";
+
+/* Design: top-bar app on a dark palette, see ../DESIGN.md.
+   Surfaces step by luminance, flat panels, one accent.
+   Every colour is a CSS variable so the whole app, charts and grid included, reads from one place. */
+:root {
+  --side: #181818;        /* activity bar, sidebar, title bar, tab strip */
+  --bg: #1f1f1f;          /* editor, bottom panel */
+  --panel: #252526;       /* cards, widgets, inputs sit one step above the editor */
+  --panel2: #2a2d2e;      /* table headers, hover rows */
+  --line: #2b2b2b;        /* workbench borders */
+  --line-input: #3c3c3c;  /* control borders */
+  --muted: #a9a9a9;
+  --text: #dcdcdc;
+  --ink2: #c4c4c4;
+  --bright: #ffffff;
+  --accent: #3794ff;      /* links, active text */
+  --accent-deep: #1177bb; /* button hover */
+  --accent-press: #0e639c;/* button fill */
+  --focus: #007fd4;
+  --status: #0078d4;      /* status bar and tab top border */
+  --sel: #04395e;         /* selected list row */
+  --up: #52d3b8;
+  --down: #ff5c5c;
+  --toggle: #3c3c3c;
+  --warn: #352a05;
+  --warn-ink: #cca700;
+  --navy: #04395e;
+  color-scheme: dark;
+}
+
+@theme inline {
+  --color-side: var(--side);
+  --color-bg: var(--bg);
+  --color-panel: var(--panel);
+  --color-panel2: var(--panel2);
+  --color-line: var(--line);
+  --color-line-input: var(--line-input);
+  --color-muted: var(--muted);
+  --color-text: var(--text);
+  --color-ink2: var(--ink2);
+  --color-bright: var(--bright);
+  --color-accent: var(--accent);
+  --color-accent-deep: var(--accent-deep);
+  --color-accent-press: var(--accent-press);
+  --color-focus: var(--focus);
+  --color-status: var(--status);
+  --color-sel: var(--sel);
+  --color-navy: var(--navy);
+  --color-up: var(--up);
+  --color-down: var(--down);
+  --color-toggle: var(--toggle);
+  --color-warn: var(--warn);
+  --color-warn-ink: var(--warn-ink);
+  --font-sans: "Inter Variable", "Inter", "Segoe UI", system-ui, sans-serif;
+}
+
+html, body, #root { height: 100%; }
+body {
+  background: var(--side);
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  font-weight: 400;
+  font-feature-settings: "cv11";
+  text-rendering: optimizeLegibility;
+  overflow: hidden;
+  user-select: none;
+}
+input, textarea, pre, table, .selectable { user-select: text; }
+h1, h2, h3 { font-weight: 500; letter-spacing: -0.01em; }
+a { color: var(--accent); }
+::selection { background: #264f78; }
+
+/* thin scrollbars with a rounded translucent thumb */
+* { scrollbar-width: thin; scrollbar-color: #79797966 transparent; }
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-thumb { background: #79797955; border-radius: 6px; border: 2px solid transparent; background-clip: content-box; }
+::-webkit-scrollbar-thumb:hover { background: #888888aa; background-clip: content-box; }
+::-webkit-scrollbar-corner { background: transparent; }
+
+:focus-visible { outline: 1px solid var(--focus); outline-offset: -1px; }
+
+@utility input {
+  @apply w-full rounded-[6px] border border-line-input bg-[#2d2d2d] px-2.5 py-1.5 text-[13px] text-text outline-none transition-colors hover:border-[#565656] focus:border-focus focus:ring-2 focus:ring-focus/25 disabled:opacity-50;
+  font-weight: 400;
+}
+@utility label { @apply mb-1 block text-xs text-muted; font-weight: 400; }
+@utility btn {
+  @apply inline-flex items-center justify-center gap-2 rounded-[4px] px-3.5 py-1.5 text-[13px] leading-none transition-colors disabled:cursor-not-allowed disabled:opacity-50;
+  font-weight: 400;
+}
+@utility btn-primary {
+  @apply inline-flex items-center justify-center gap-2 rounded-[6px] px-3.5 py-2 text-[13px] leading-none transition duration-150 disabled:cursor-not-allowed disabled:opacity-50 bg-accent-press text-white hover:bg-accent-deep active:scale-[0.98] active:bg-accent-press;
+  font-weight: 400;
+}
+@utility btn-ghost {
+  @apply inline-flex items-center justify-center gap-2 rounded-[6px] px-3.5 py-2 text-[13px] leading-none transition duration-150 disabled:cursor-not-allowed disabled:opacity-50 border border-line-input bg-transparent text-text hover:bg-panel2 hover:border-[#565656] active:scale-[0.98];
+  font-weight: 400;
+}
+@utility card {
+  @apply rounded-[10px] bg-panel p-5;
+}
+@utility h2 { @apply text-[13px] text-text; font-weight: 500; }
+@utility num { font-feature-settings: "cv11", "tnum"; }
+@utility link { @apply text-accent hover:underline; }
+@utility figure { font-size: 20px; font-weight: 400; letter-spacing: -0.01em; font-feature-settings: "cv11", "tnum"; }
+
+/* small caps section labels, as in the VS Code explorer */
+@utility sect { @apply text-[11px] uppercase text-muted; letter-spacing: 0.04em; font-weight: 500; }
+
+@keyframes fadein { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+.pop { animation: fadein 0.22s ease-out both; }
+.page { animation: fadein 0.18s ease-out both; }
+@media (prefers-reduced-motion: reduce) { .pop, .page { animation: none; } }
+
+/* small row buttons used in dense tables */
+.mini { @apply ml-2 rounded-[5px] border border-line-input px-3 py-[6px] text-xs leading-none text-ink2 transition-colors hover:bg-panel2; }
+.mini-down { @apply text-down; }
+
+/* broker table: one set of rules so every table breathes the same way */
+.bt { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 13px; }
+.bt th { position: sticky; top: 0; z-index: 10; background: #1b1b1c; color: #b0b0b0; font-size: 11px; font-weight: 500; letter-spacing: .05em; text-transform: uppercase; padding: 11px 16px; border-bottom: 1px solid #333; white-space: nowrap; }
+.bt td { padding: 9px 16px; border-bottom: 1px solid #2f2f30; white-space: nowrap; vertical-align: middle; font-variant-numeric: tabular-nums; }
+.bt tbody tr:hover td { background: #2d2f31; }
+.bt .r { text-align: right; } .bt .l { text-align: left; }
+.bt tr.grp td { background: #1b1b1c; padding: 7px 16px; font-size: 12px; color: #c4c4c4; border-bottom: 1px solid #333; }
+.bt tr.note td { padding-top: 0; padding-bottom: 9px; font-size: 12px; border-bottom: 1px solid #2f2f30; }
+.bt td.dim { color: #a9a9a9; }
+.flash-up { animation: fup .5s ease-out; } .flash-down { animation: fdown .5s ease-out; }
+@keyframes fup { from { background: rgba(82,211,184,.28); } to { background: transparent; } }
+@keyframes fdown { from { background: rgba(255,92,92,.28); } to { background: transparent; } }

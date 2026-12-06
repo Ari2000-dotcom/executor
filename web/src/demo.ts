@@ -1,0 +1,107 @@
+// Development only (npm run dev, open /?demo). Fake data to check the screens. Never part of the built package.
+import type { Book, Instr, Order, Position, Issue } from "./api";
+import { pushTicks } from "./ticks";
+
+let seed = 7;
+const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+const pick = <T,>(a: T[]) => a[Math.floor(rnd() * a.length)];
+
+const UND = [
+  { n: "NIFTY", lot: 65, max: 1755, base: 25800, step: 50, ex: "NFO" },
+  { n: "BANKNIFTY", lot: 30, max: 900, base: 58000, step: 100, ex: "NFO" },
+  { n: "SENSEX", lot: 20, max: 1000, base: 84000, step: 100, ex: "BFO" },
+];
+const EXP = ["08DEC2026", "15DEC2026", "29DEC2026"];
+const sym = (u: (typeof UND)[0], e: string, k: number, o: string) => `${u.n}${e.slice(0, 5)}${e.slice(7)}${k}${o}`;
+
+const orders: Order[] = [];
+const statuses = ["complete", "complete", "complete", "open", "trigger pending", "rejected", "cancelled"];
+for (let i = 0; i < 34; i++) {
+  const u = pick(UND), e = pick(EXP), o = pick(["CE", "PE"]) as "CE" | "PE", k = u.base + (Math.floor(rnd() * 9) - 4) * u.step;
+  const st = statuses[i % statuses.length];
+  const isSl = st === "trigger pending";
+  const qty = u.lot * (1 + Math.floor(rnd() * 4));
+  const t = 9 * 3600 + 15 * 60 + i * 640;
+  orders.push({
+    orderid: String(1207000000000 + i), variety: "NORMAL", ordertype: isSl ? "STOPLOSS_MARKET" : pick(["MARKET", "LIMIT", "LIMIT"]),
+    producttype: pick(["INTRADAY", "CARRYFORWARD"]), duration: "DAY", price: isSl ? "0" : (80 + rnd() * 120).toFixed(2), triggerprice: isSl ? (60 + rnd() * 50).toFixed(2) : "0",
+    quantity: String(qty), filledshares: st === "complete" ? String(qty) : "0", tradingsymbol: sym(u, e, k, o), transactiontype: isSl ? "SELL" : (i % 3 ? "BUY" : "SELL"),
+    exchange: u.ex, symboltoken: String(40000 + i), averageprice: st === "complete" ? (90 + rnd() * 80).toFixed(2) : "0",
+    updatetime: `07-Dec-2026 ${String(Math.floor(t / 3600)).padStart(2, "0")}:${String(Math.floor((t % 3600) / 60)).padStart(2, "0")}:${String(i % 60).padStart(2, "0")}`,
+    _open: st === "open" || st === "trigger pending", _status: st,
+    _note: st === "rejected" ? "Not enough funds. Check Funds. Reduce the quantity or add funds." : st === "cancelled" ? "" : "",
+    _under: u.n, _expiry: e, _strike: k, _opt: o, _lot: u.lot, _max: u.max,
+  });
+}
+// two filled legs that match open positions, so the Manage dialog can be tried: a sold PE (short 65) and a bought CE (long 130)
+const leg = (id: string, o: "CE" | "PE", side: "BUY" | "SELL", qty: number, avg: string): Order => ({
+  orderid: id, variety: "NORMAL", ordertype: "MARKET", producttype: "INTRADAY", duration: "DAY", price: "0", triggerprice: "0", quantity: String(qty),
+  filledshares: String(qty), tradingsymbol: sym(UND[0], "08DEC2026", 25800, o), transactiontype: side, exchange: "NFO", symboltoken: "25800" + o, averageprice: avg,
+  updatetime: "07-Dec-2026 15:28:" + (o === "PE" ? "10" : "04"), _open: false, _status: "complete", _note: "", _under: "NIFTY", _expiry: "08DEC2026", _strike: 25800, _opt: o,
+  _lot: 65, _max: 1755, _token: "25800" + o,
+});
+orders.push(leg("1207900000002", "PE", "SELL", 65, "98.10"), leg("1207900000001", "CE", "BUY", 130, "112.40"));
+orders.reverse();
+
+const mkPos = (u: (typeof UND)[0], e: string, k: number, o: "CE" | "PE", net: number, avg: number, ltp: number, sl: number, prod = "INTRADAY"): Position => ({
+  key: `${u.ex}|${k}${o}|${prod}`, exchange: u.ex, symbol: sym(u, e, k, o), token: String(k) + o, product: prod, net, avg, ltp,
+  pnl: net !== 0 ? net * (ltp - avg) : 1200 + rnd() * 3000 - 1500, open: net !== 0, buyqty: net > 0 || !net ? Math.abs(net) || u.lot * 2 : 0, sellqty: net < 0 ? Math.abs(net) : !net ? u.lot * 2 : 0, sl_qty: sl,
+  base: net !== 0 ? -net * avg : 1200 + rnd() * 3000 - 1500, buyavg: net >= 0 ? avg || 101.5 : 0, sellavg: net <= 0 ? avg || 118.25 : 0,
+  _under: u.n, _expiry: e, _strike: k, _opt: o, _lot: u.lot, _max: u.max,
+});
+const N = UND[0], B = UND[1], S = UND[2];
+const positions: Position[] = [
+  mkPos(N, EXP[0], 25800, "CE", 130, 112.4, 131.2, 130),
+  mkPos(N, EXP[0], 25800, "PE", -65, 98.1, 71.3, 0),
+  mkPos(N, EXP[1], 25900, "CE", 65, 140.0, 118.5, 130),
+  mkPos(B, EXP[0], 58000, "CE", 60, 210.3, 240.9, 30, "CARRYFORWARD"),
+  mkPos(B, EXP[0], 57800, "PE", -30, 180.0, 150.2, 30),
+  mkPos(S, EXP[0], 84000, "CE", 40, 95.0, 90.1, 40),
+  mkPos(S, EXP[1], 83800, "PE", 20, 120.0, 132.0, 0),
+  mkPos(N, EXP[0], 25700, "CE", 0, 0, 0, 0),
+  mkPos(B, EXP[1], 58200, "PE", 0, 0, 0, 0),
+];
+const issues: Issue[] = [
+  { level: "danger", symbol: positions[4].symbol, title: "A stop loss is on the wrong side", detail: "You are short 30 units, but there is a SELL stop loss for 30 units. When it triggers it will ADD to your position instead of closing it." },
+  { level: "danger", symbol: positions[2].symbol, title: "Stop loss is bigger than the position", detail: "Position 65 units, stop loss 130 units. When it triggers, the extra 65 units will open a NEW short position." },
+  { level: "warn", symbol: positions[1].symbol, title: "No stop loss", detail: "65 units are open and nothing is protecting them." },
+  { level: "warn", symbol: positions[6].symbol, title: "No stop loss", detail: "20 units are open and nothing is protecting them." },
+  { level: "info", symbol: "NIFTY", title: "6 orders were rejected today", detail: "Latest: Not enough funds. Check Funds. Reduce the quantity or add funds." },
+];
+const book: Book = { orders, positions, total: positions.reduce((s, p) => s + p.pnl, 0), issues, danger: 2, warn: 2 };
+
+const ok = <T,>(v: T) => Promise.resolve(v);
+
+// fake live prices: every open position moves a little twice a second
+const last = new Map(positions.filter((p) => p.open).map((p) => [p, p.ltp]));
+setInterval(() => {
+  const batch: [string, string, number][] = [];
+  last.forEach((v, p) => { const n = Math.max(1, v + (rnd() - 0.48) * 1.2); last.set(p, n); batch.push([p.exchange, p.token, +n.toFixed(2)]); });
+  pushTicks(batch);
+}, 500);
+export function demoCall(path: string, body?: unknown): Promise<unknown> {
+  if (path.startsWith("/api/session")) return ok({ loggedIn: true, client: "DEMO", since: "", wsConnected: true, feedConnected: true, saved: { apiKey: "", client: "", pin: false, totpAuto: false }, publicIp: "203.0.113.7", localIp: "10.0.0.2", scrips: 122779, scripNote: "" });
+  if (path.startsWith("/api/book")) return ok(book);
+  if (path.startsWith("/api/funds")) return ok({ cash: 184230.5, used: 96420.25, net: 280650.75, m2m: book.total, raw: {} });
+  if (path.startsWith("/api/search")) {
+    const q = decodeURIComponent(path.split("q=")[1] ?? "").toLowerCase();
+    const out: Instr[] = [];
+    for (const u of UND) for (const e of EXP) for (const o of ["CE", "PE"]) {
+      const k = u.base;
+      const s = sym(u, e, k, o);
+      if (q.split(" ").every((w) => s.toLowerCase().includes(w) || u.n.toLowerCase().includes(w))) out.push({ token: s, symbol: s, name: u.n, exchange: u.ex, expiry: e, strike: k, lot: u.lot, tick: 0.05, kind: "OPTIDX", freeze: u.max + u.lot, max_qty: u.max });
+    }
+    return ok(out.slice(0, 20));
+  }
+  if (path.startsWith("/api/feed/watch")) return ok({ watching: 1 });
+  if (path.startsWith("/api/stoploss")) return ok({ orders: [{ orderid: "S1", qty: 65 }], error: null, unsent: 0 });
+  if (path.startsWith("/api/ltp")) return ok({ ltp: (120 + rnd() * 3).toFixed(2) });
+  if (path.startsWith("/api/order/check")) return ok({ valid: true });
+  if (path.startsWith("/api/margin")) return ok({ required: 84210.4 });
+  if (path.startsWith("/api/order/place")) {
+    const b = body as { quantity: number; sl?: unknown };
+    const max = 1755, n = Math.ceil(b.quantity / max);
+    return ok({ orders: Array.from({ length: n }, (_, i) => ({ orderid: "D" + i, qty: Math.min(max, b.quantity - i * max), ms: 38 + i * 6 })), total_ms: 42 + n * 40, sliced: n > 1, max_per_order: max, error: null, unsent: 0, sl_armed: !!b.sl });
+  }
+  return ok({});
+}

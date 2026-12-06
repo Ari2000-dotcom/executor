@@ -1,0 +1,153 @@
+import { useMemo, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { api, asError, expiryShort, inr, niceName, num, PRODUCT, type ApiError, type Order, type Position } from "../api";
+import { useApp } from "../store";
+import { useLtp } from "../ticks";
+import { loadSl, saveSl, slPlan } from "../slmath";
+import { ErrorBox, Modal, Seg } from "./ui";
+
+type Tab = "sl" | "exit" | "partial";
+
+/** Opened from a completed order. Works on the quantity that order filled, capped at what is still open. */
+export default function FillDialog({ order, positions, onClose }: { order: Order; positions: Position[]; onClose: () => void }) {
+  const { good, fail, refresh } = useApp();
+  const qc = useQueryClient();
+  const token = order._token ?? order.symboltoken ?? "";
+  const key = `${order.exchange}|${token}|${order.producttype}`;
+  const pos = positions.find((p) => p.key === key);
+  const live = useLtp(order.exchange, token) ?? pos?.ltp ?? 0;
+  const lot = order._lot && order._lot > 0 ? order._lot : 1;
+  const wasBuy = order.transactiontype === "BUY";
+  const avg = num(order.averageprice);
+  const filled = num(order.filledshares) || num(order.quantity);
+  const held = pos && pos.open ? Math.abs(pos.net) : 0;
+  const maxQty = Math.min(filled, held);
+  const covered = pos?.sl_qty ?? 0;
+
+  const [tab, setTab] = useState<Tab>("sl");
+  const prefs = useMemo(loadSl, []);
+  // stop loss
+  const [mode, setMode] = useState<"pct" | "exact">("pct");
+  const [pct, setPct] = useState(prefs.pct);
+  const [gap, setGap] = useState(prefs.gap);
+  const [trig, setTrig] = useState("");
+  const [limit, setLimit] = useState("");
+  const [qty, setQty] = useState(String(maxQty));
+  // partial exit
+  const [pLots, setPLots] = useState(String(Math.max(1, Math.floor(maxQty / lot / 2))));
+  const [trim, setTrim] = useState(true);
+  const [err, setErr] = useState<ApiError | string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  // trigger and limit: from the percentage and gap, or typed by hand
+  const auto = slPlan({ entryIsBuy: wasBuy, ref: avg, mode: "pct", pct, price: "", gap, tick: 0.05 });
+  const trigger = mode === "pct" ? auto.trigger : num(trig);
+  const lim = mode === "pct" ? auto.limit : num(limit);
+  let slError: string | null = null;
+  if (mode === "pct") slError = auto.error;
+  else if (!trigger) slError = "Enter the trigger price.";
+  else if (!lim) slError = "Enter the limit price.";
+  else if ((wasBuy && lim > trigger) || (!wasBuy && lim < trigger)) slError = `For a ${wasBuy ? "sell" : "buy"} stop loss the limit must be ${wasBuy ? "at or below" : "at or above"} the trigger.`;
+  if (!slError && live && ((wasBuy && trigger >= live) || (!wasBuy && trigger <= live)))
+    slError = `The trigger ${inr(trigger)} is already past the current price ${inr(live)}, so it would fire at once. Pick a trigger ${wasBuy ? "below" : "above"} the current price.`;
+  const slQty = num(qty);
+  const qtyError = !(slQty >= 1) || slQty > maxQty ? `Choose between 1 and ${maxQty} units.` : lot > 1 && slQty % lot !== 0 ? `Quantity must be a whole number of lots (${lot} units each).` : null;
+
+  const pQty = num(pLots) * lot;
+  const pError = !(num(pLots) >= 1) || !Number.isInteger(num(pLots)) ? "Enter a whole number of lots." : pQty > maxQty ? `You can close at most ${maxQty} units (${Math.floor(maxQty / lot)} lots) of this fill.` : null;
+
+  const done = (title: string, msg: string) => { good(title, msg); qc.invalidateQueries({ queryKey: ["book"] }); refresh(); onClose(); };
+  const run = async (f: () => Promise<void>) => { setBusy(true); setErr(null); try { await f(); } catch (e) { setErr(asError(e)); } finally { setBusy(false); } };
+
+  const placeSl = () => run(async () => {
+    if (slError) throw asError(slError);
+    if (qtyError) throw asError(qtyError);
+    if (mode === "pct") saveSl({ pct, gap }); else saveSl({ gap: gap || prefs.gap });
+    const d = await api.stoploss({ key, trigger: trigger.toFixed(2), price: lim.toFixed(2), qty: slQty });
+    if (d.error) fail({ ...d.error, title: `Only part of the stop loss went out. ${d.unsent} units are NOT protected`, message: `${d.error.title}. ${d.error.message}` });
+    else done("Stop loss placed", `${niceName(order)}: ${slQty} units. Trigger ${inr(trigger)}, limit ${inr(lim)}${d.orders.length > 1 ? `, sent as ${d.orders.length} orders` : ""}.`);
+  });
+  const exit = (units: number, trimSl: boolean) => run(async () => {
+    const d = await api.exit(key, units < held ? units : undefined, trimSl);
+    const r = d.results[0];
+    if (!r) throw asError("That position is not open any more.");
+    if (!r.ok) { if (r.error) throw r.error; throw asError("The exit was refused."); }
+    done(units < held ? "Partial exit sent" : "Exit sent", `${niceName(order)}: ${units} units closed at market.${r.trimmed ? " The stop loss was reduced to match." : ""}`);
+  });
+
+  const closed = maxQty <= 0;
+  return (
+    <Modal title={niceName(order)} onClose={onClose} width={540}>
+      <div className="mb-4 text-[13px] text-ink2">
+        {wasBuy ? "Bought" : "Sold"} {filled} units at {inr(avg)}{expiryShort(order._expiry) ? `  ·  ${expiryShort(order._expiry)}` : ""}  ·  {PRODUCT[order.producttype] ?? order.producttype}
+        <div className="mt-1 flex gap-4 text-xs text-muted">
+          <span>Open now: <span className="num text-text">{held}</span></span>
+          <span>Stop loss covers: <span className={`num ${covered === held ? "text-up" : covered > held ? "text-down" : "text-warn-ink"}`}>{covered}</span></span>
+          <span>Price now: <span className="num text-text">{live ? inr(live) : "-"}</span></span>
+        </div>
+      </div>
+      {closed ? <p className="rounded-[8px] bg-warn px-3 py-2 text-[13px] text-warn-ink">This position is already closed, so there is nothing to protect or exit.</p> : (
+        <>
+          <Seg value={tab} onChange={(t) => { setTab(t); setErr(null); }} items={[{ id: "sl", label: "Set stop loss" }, { id: "exit", label: "Exit" }, { id: "partial", label: "Partial exit" }]} />
+
+          {tab === "sl" && (
+            <div className="mt-4 space-y-3">
+              <Seg value={mode} onChange={setMode} items={[{ id: "pct", label: "% from fill price" }, { id: "exact", label: "Exact prices" }]} />
+              {mode === "pct" ? (
+                <div className="grid grid-cols-2 gap-3">
+                  <label><span className="label">Distance % from {inr(avg)}</span><input className="input num" value={pct} inputMode="decimal" onChange={(e) => setPct(e.target.value)} autoFocus /></label>
+                  <label><span className="label">Gap in rupees (trigger to limit)</span><input className="input num" value={gap} inputMode="decimal" placeholder="for example 5" onChange={(e) => setGap(e.target.value)} /></label>
+                </div>
+              ) : (
+                <div className="grid grid-cols-2 gap-3">
+                  <label><span className="label">Trigger price</span><input className="input num" value={trig} inputMode="decimal" onChange={(e) => setTrig(e.target.value)} autoFocus /></label>
+                  <label><span className="label">Limit price</span><input className="input num" value={limit} inputMode="decimal" onChange={(e) => setLimit(e.target.value)} /></label>
+                </div>
+              )}
+              <div className="grid grid-cols-3 gap-3 rounded-[8px] bg-bg p-3 text-[13px]">
+                <div><div className="text-xs text-muted">Trigger</div><div className="num text-bright">{trigger ? inr(trigger) : "-"}</div></div>
+                <div><div className="text-xs text-muted">Limit</div><div className="num text-bright">{lim ? inr(lim) : "-"}</div></div>
+                <label><div className="text-xs text-muted">Quantity (units)</div><input className="input num !py-0.5" value={qty} inputMode="numeric" onChange={(e) => setQty(e.target.value)} /></label>
+              </div>
+              <p className="text-xs text-muted">A {wasBuy ? "SELL" : "BUY"} stop loss limit order. Your percentage and gap are remembered, so the other leg of a straddle opens with the same numbers and you can change them there.</p>
+              {(slError && (mode === "exact" || gap)) ? <p className="text-xs text-down">{slError}</p> : qtyError ? <p className="text-xs text-down">{qtyError}</p> : null}
+              <ErrorBox error={err} />
+              <div className="flex justify-end gap-2"><button className="btn-ghost" onClick={onClose}>Cancel</button>
+                <button className="btn-primary" disabled={busy || !!slError || !!qtyError} onClick={placeSl}>Place stop loss</button></div>
+            </div>
+          )}
+
+          {tab === "exit" && (
+            <div className="mt-4 space-y-3">
+              <p className="text-[13px] text-text">Close {maxQty} units at the market price ({wasBuy ? "SELL" : "BUY"}).
+                {maxQty >= held ? " Orders still waiting on this instrument, such as a stop loss, are cancelled first." : " The stop loss is reduced to match what is left."}</p>
+              <p className="text-xs text-muted">This goes straight to the exchange.</p>
+              <ErrorBox error={err} />
+              <div className="flex justify-end gap-2"><button className="btn-ghost" onClick={onClose}>Cancel</button>
+                <button className="btn-primary" disabled={busy} onClick={() => exit(maxQty, true)}>Exit {maxQty} units</button></div>
+            </div>
+          )}
+
+          {tab === "partial" && (
+            <div className="mt-4 space-y-3">
+              <div className="flex flex-wrap items-end gap-3">
+                <label className="w-[130px]"><span className="label">Lots to close</span><input className="input num" value={pLots} inputMode="numeric" onChange={(e) => setPLots(e.target.value)} autoFocus /></label>
+                <div className="flex gap-1.5 pb-0.5">{[25, 50, 75].map((p) => (
+                  <button key={p} className="h-8 rounded-full border border-line-input px-3 text-[13px] text-muted hover:bg-panel2" onClick={() => setPLots(String(Math.max(1, Math.round((maxQty / lot) * (p / 100)))))}>{p}%</button>))}</div>
+                <div className="num pb-1.5 text-[13px] text-text">{pError ? "" : `${pQty} units, ${held - pQty} stay open`}</div>
+              </div>
+              <label className="flex cursor-pointer items-center gap-2 text-[13px] text-ink2">
+                <input type="checkbox" checked={trim} onChange={(e) => setTrim(e.target.checked)} className="accent-[#3794ff]" />
+                Reduce my stop loss to match what is left
+              </label>
+              {pError && <p className="text-xs text-down">{pError}</p>}
+              <ErrorBox error={err} />
+              <div className="flex justify-end gap-2"><button className="btn-ghost" onClick={onClose}>Cancel</button>
+                <button className="btn-primary" disabled={busy || !!pError} onClick={() => exit(pQty, trim)}>Exit {pError ? "" : pQty + " units"} at market</button></div>
+            </div>
+          )}
+        </>
+      )}
+    </Modal>
+  );
+}

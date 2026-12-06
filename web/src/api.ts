@@ -1,0 +1,119 @@
+// Calls to the local Rust server. Every failure arrives as an ApiError already in plain language.
+
+export type ApiError = { code: string; title: string; message: string; hint: string; broker: string };
+
+const SESSION_CODES = ["AG8001", "AG8002", "AG8003", "AB8050", "AB8051", "AB1010", "AB1011", "SESSION_OVER", "NOT_LOGGED_IN"];
+
+export async function call<T>(path: string, body?: unknown): Promise<T> {
+  // Fake data for screen checks. Only the dev server (npm run dev) can reach this; the built page never does.
+  if (import.meta.env.DEV && location.search.includes("demo")) return (await import("./demo")).demoCall(path, body) as Promise<T>;
+  let r: Response;
+  try {
+    r = await fetch(path, body === undefined ? undefined : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  } catch {
+    throw { code: "OFFLINE", title: "The Executor program is not running", message: "This page cannot reach the program on your computer.", hint: "Start Executor again, then reload this page.", broker: "" } satisfies ApiError;
+  }
+  let j: { ok: boolean; data?: T; error?: ApiError };
+  try {
+    j = await r.json();
+  } catch {
+    throw { code: "BAD_REPLY", title: "Unexpected answer", message: "The program replied with something unreadable.", hint: "Try again.", broker: "" } satisfies ApiError;
+  }
+  if (!j.ok) {
+    const e = j.error as ApiError;
+    if (SESSION_CODES.includes(e.code)) window.dispatchEvent(new Event("session-lost"));
+    throw e;
+  }
+  return j.data as T;
+}
+
+export const asError = (e: unknown): ApiError =>
+  e && typeof e === "object" && "title" in e
+    ? (e as ApiError)
+    : { code: "UNKNOWN", title: "Something went wrong", message: String((e as Error)?.message ?? e), hint: "Try again.", broker: "" };
+
+// ---- shapes returned by the server
+export type Instr = { token: string; symbol: string; name: string; exchange: string; expiry: string; strike: number; lot: number; tick: number; kind: string; freeze: number; max_qty: number };
+export type Session = {
+  loggedIn: boolean; client: string | null; since: string | null; wsConnected: boolean; feedConnected: boolean;
+  saved: { apiKey: string; client: string; pin: boolean; totpAuto: boolean };
+  publicIp: string; localIp: string; scrips: number; scripNote: string;
+};
+export type Funds = { cash: number; used: number; net: number; m2m: number; raw: Record<string, string> };
+export type Order = {
+  orderid: string | number; variety: string; ordertype: string; producttype: string; duration: string; price: string | number; triggerprice: string | number;
+  quantity: string | number; filledshares: string | number; tradingsymbol: string; transactiontype: "BUY" | "SELL"; exchange: string; symboltoken: string | null;
+  averageprice: string | number; updatetime: string; _open: boolean; _note: string; _status: string;
+  _under: string; _expiry?: string; _strike?: number; _opt: "CE" | "PE" | "FUT" | "EQ"; _lot?: number; _max?: number; _token?: string;
+};
+export type Position = {
+  key: string; exchange: string; symbol: string; token: string; product: string; net: number; avg: number; ltp: number; pnl: number; open: boolean;
+  buyqty: number; sellqty: number; sl_qty: number; base: number; buyavg: number; sellavg: number;
+  _under: string; _expiry?: string; _strike?: number; _opt: "CE" | "PE" | "FUT" | "EQ"; _lot?: number; _max?: number;
+};
+export type Issue = { level: "danger" | "warn" | "info"; symbol: string; title: string; detail: string };
+export type Book = { orders: Order[]; positions: Position[]; total: number; issues: Issue[]; danger: number; warn: number };
+export type SlSpec = { trigger: string; price: string };
+export type PlaceResult = {
+  orders: { orderid: string; qty: number; ms: number }[]; total_ms: number; sliced: boolean; max_per_order: number;
+  error: ApiError | null; unsent: number; sl_armed: boolean;
+};
+export type Trade = { filltime: string; tradingsymbol: string; transactiontype: string; producttype: string; fillsize: string; fillprice: string; tradevalue: string };
+export type Holdings = {
+  holdings: { tradingsymbol: string; quantity: number | string; averageprice: number; ltp: number; profitandloss: number; pnlpercentage: number }[];
+  totalholding: { totalholdingvalue?: number; totalinvvalue?: number; totalprofitandloss?: number; totalpnlpercentage?: number };
+};
+
+export const api = {
+  session: () => call<Session>("/api/session"),
+  login: (b: { api_key: string; client: string; pin: string; totp: string }) => call<{ loggedIn: boolean }>("/api/login", b),
+  logout: () => call("/api/logout", {}),
+  funds: () => call<Funds>("/api/funds"),
+  book: () => call<Book>("/api/book"),
+  trades: () => call<Trade[]>("/api/trades"),
+  holdings: () => call<Holdings>("/api/holdings"),
+  search: (q: string) => call<Instr[]>("/api/search?q=" + encodeURIComponent(q)),
+  ltp: (i: Instr) => call<{ ltp: string | number }>(`/api/ltp?exchange=${i.exchange}&symbol=${encodeURIComponent(i.symbol)}&token=${i.token}`),
+  check: (o: unknown) => call("/api/order/check", o),
+  margin: (o: unknown) => call<{ required: number }>("/api/margin", o),
+  place: (o: unknown) => call<PlaceResult>("/api/order/place", o),
+  modify: (o: unknown) => call("/api/order/modify", o),
+  cancel: (variety: string, orderid: string) => call("/api/order/cancel", { variety, orderid }),
+  cancelAll: () => call<{ results: { ok: boolean; error?: ApiError }[] }>("/api/order/cancel_all", {}),
+  exit: (key: string, qty?: number, trim_sl = true) =>
+    call<{ results: { ok: boolean; symbol: string; error?: ApiError; exited?: number; trimmed?: number; unsent?: number }[] }>("/api/exit", { key, qty, trim_sl }),
+  stoploss: (b: { key: string; trigger: string; price: string; qty?: number }) => call<{ orders: { orderid: string; qty: number }[]; error: ApiError | null; unsent: number }>("/api/stoploss", b),
+  watch: (items: { exchange: string; token: string }[]) => call("/api/feed/watch", { items }),
+};
+
+// ---- formatting
+export const num = (v: unknown): number => {
+  const n = parseFloat(String(v ?? "").replace(/,/g, ""));
+  return Number.isNaN(n) ? 0 : n;
+};
+export const inr = (x: number, d = 2) => Number(x || 0).toLocaleString("en-IN", { minimumFractionDigits: d, maximumFractionDigits: d });
+export const sgn = (x: number) => (x > 0 ? "+" : "") + inr(x);
+export const dash = (x: unknown) => (Math.abs(num(x)) < 0.005 ? "-" : inr(num(x)));
+
+export const KIND: Record<string, string> = { MARKET: "Market", LIMIT: "Limit", STOPLOSS_LIMIT: "SL-L", STOPLOSS_MARKET: "SL-M" };
+export const PRODUCT: Record<string, string> = { CARRYFORWARD: "Carry forward", INTRADAY: "Intraday", DELIVERY: "Delivery", MARGIN: "Margin" };
+export const isDeriv = (ex: string) => ["NFO", "BFO", "MCX"].includes(ex);
+export const productPairs = (ex: string): [string, string][] =>
+  isDeriv(ex) ? [["Intraday", "INTRADAY"], ["Carry forward", "CARRYFORWARD"]] : [["Intraday", "INTRADAY"], ["Delivery", "DELIVERY"]];
+
+// ---- readable instrument names and dates
+const MON = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];
+/** "08DEC2026" -> sortable number 20261208 */
+export const expiryKey = (e?: string) => {
+  const m = /^(\d{2})([A-Z]{3})(\d{4})$/.exec(e ?? "");
+  return m ? +m[3] * 10000 + (MON.indexOf(m[2]) + 1) * 100 + +m[1] : 0;
+};
+/** "08DEC2026" -> "08 Dec 26" */
+export const expiryShort = (e?: string) => {
+  const m = /^(\d{2})([A-Z]{3})(\d{4})$/.exec(e ?? "");
+  return m ? `${m[1]} ${m[2][0]}${m[2].slice(1).toLowerCase()} ${m[3].slice(2)}` : e || "";
+};
+type Row = { tradingsymbol?: string; symbol?: string; _under: string; _strike?: number; _opt: string };
+/** "NIFTY 25800 CE", "BANKNIFTY FUT" or the plain symbol */
+export const niceName = (r: Row) =>
+  r._opt === "CE" || r._opt === "PE" ? `${r._under} ${r._strike ? +r._strike : ""} ${r._opt}` : r._opt === "FUT" ? `${r._under} FUT` : (r.tradingsymbol ?? r.symbol ?? "");
