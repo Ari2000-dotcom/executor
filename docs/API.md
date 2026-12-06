@@ -1,0 +1,26 @@
+# Local API
+
+Served by the Executor on `BIND` (default `http://127.0.0.1:8787`). All replies are `{ "ok": true, "data": ... }` or
+`{ "ok": false, "error": { code, title, message, hint, broker } }`. Not an Angel One API: this is what the page calls.
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/api/session` | login state, saved settings, feed state, IPs, instrument count |
+| POST | `/api/login` | `{ api_key?, client?, pin?, totp? }` (empty fields fall back to `.env`) |
+| POST | `/api/logout` | |
+| GET | `/api/book` | orders + positions + checker issues in one consistent snapshot |
+| GET | `/api/funds` `/api/trades` `/api/holdings` | account data |
+| GET | `/api/search?q=` | instrument search (symbol, lot, expiry, strike, `max_qty`) |
+| GET | `/api/ltp?exchange=&symbol=&token=` | one-off price |
+| POST | `/api/feed/watch` | `{ items: [{ exchange, token }] }` extra live price subscriptions |
+| POST | `/api/order/check` | validate an order without sending |
+| POST | `/api/margin` | margin for one order |
+| POST | `/api/order/place` | order, optional `sl: { trigger, price }`, optional `allow_duplicate` |
+| POST | `/api/order/modify` | |
+| POST | `/api/order/cancel` | `{ variety, orderid }` |
+| POST | `/api/order/cancel_all` | |
+| POST | `/api/exit` | `{ key, qty?, trim_sl? }` close a position (all or `qty` units) |
+| POST | `/api/stoploss` | `{ key, trigger, price, qty? }` stop loss limit on an open position |
+| WS | `/live` | events: `log`, `order`, `ticks`, `ws`, `feedws`, `session`, `notice` |
+
+Positions are keyed `EXCHANGE|token|product`.

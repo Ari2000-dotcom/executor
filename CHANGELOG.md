@@ -1,0 +1,24 @@
+# Changelog
+
+Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follow [SemVer](https://semver.org/).
+
+## [Unreleased]
+
+## [0.1.0]
+
+### Added
+- Rust server for the Angel One SmartAPI: login with TOTP, automatic token renewal, funds, order book, trade book,
+  positions, holdings, margin check, instrument search from the daily instrument master.
+- Place, modify and cancel orders with validation before anything is sent; AMO orders keep their own variety, with a
+  fallback across valid varieties when Angel One refuses with its generic error.
+- Automatic splitting of orders above the exchange freeze quantity, sent in parallel; per-order timing; a check that every
+  sent order reached the order book.
+- Stop loss limit orders with the entry: placed from the order WebSocket the moment the fill is reported, for exactly
+  the filled quantity, following partial fills; trigger by price or % and a rupee gap to the limit.
+- Manage completed orders: set stop loss, exit, partial exit (with optional stop loss reduction).
+- Live prices (market data WebSocket 2.0) and live order updates (order WebSocket); live P&L.
+- Risk checker for stop loss vs position problems.
+- Order-call budget (9/s, 500/min, 1000/hr), duplicate-order guard, mandatory order review.
+- Plain-language error messages for broker and network failures.
+- React + Vite + Tailwind interface: Trade, Orders, Positions, Account.
+- Windows VPS package: start, update and autostart scripts.
