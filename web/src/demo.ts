@@ -74,8 +74,10 @@ const ok = <T,>(v: T) => Promise.resolve(v);
 
 // fake live prices: every open position moves a little twice a second
 const last = new Map(positions.filter((p) => p.open).map((p) => [p, p.ltp]));
+const orderPx = new Map(orders.filter((o) => o._open).map((o) => [o, Math.max(5, +o.price || 90)]));
 setInterval(() => {
   const batch: [string, string, number][] = [];
+  orderPx.forEach((v, o) => { const n = Math.max(1, v + (rnd() - 0.5) * 1.4); orderPx.set(o, n); batch.push([o.exchange, o._token ?? o.symboltoken ?? "", +n.toFixed(2)]); });
   last.forEach((v, p) => { const n = Math.max(1, v + (rnd() - 0.48) * 1.2); last.set(p, n); batch.push([p.exchange, p.token, +n.toFixed(2)]); });
   pushTicks(batch);
 }, 500);

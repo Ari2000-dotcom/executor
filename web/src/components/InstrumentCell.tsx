@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { nameParts } from "../api";
 
 /** BANKNIFTY 58100 PE: only the underlying is emphasised; the strike and the option type stay regular weight. */
@@ -12,16 +13,12 @@ export function Name({ row, dim }: { row: Parameters<typeof nameParts>[0]; dim?:
   );
 }
 
-/** Name and details of an instrument. The details are cut with an ellipsis rather than pushing columns off the screen. */
-export function InstrumentCell({ row, sub, roomy, dim, maxW }: { row: Parameters<typeof nameParts>[0]; sub: string; roomy: boolean; dim?: boolean; maxW: number }) {
-  return roomy ? (
-    <div style={{ maxWidth: maxW }}>
-      <div className="truncate"><Name row={row} dim={dim} /></div>
-      <div className="truncate text-xs text-muted">{sub}</div>
-    </div>
-  ) : (
-    <div className="truncate" style={{ maxWidth: maxW }}>
-      <Name row={row} dim={dim} /><span className="ml-2.5 text-xs text-muted">{sub}</span>
+/** One line: the name, then small grey details (expiry, exchange). Cut with an ellipsis, never pushing columns off screen. */
+export function InstrumentCell({ row, sub, dim, maxW, lead }: { row: Parameters<typeof nameParts>[0]; sub: string; dim?: boolean; maxW: number; lead?: ReactNode }) {
+  return (
+    <div className="flex items-center gap-2" style={{ maxWidth: maxW }}>
+      {lead}
+      <div className="min-w-0 truncate"><Name row={row} dim={dim} /><span className="ml-2.5 text-xs text-muted">{sub}</span></div>
     </div>
   );
 }

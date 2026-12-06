@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { SegInline } from "./ui";
 
-/** How tall rows are. Roomy has two-line cells; compact and tight are one line. No level goes below 30px with 13px text. */
+/** How tall rows are. Every row is one line. No level goes below 30px with 13px text. */
 export type Density = "roomy" | "compact" | "tight";
 export type Pref = "auto" | Density;
-const ROW: Record<Density, number> = { roomy: 54, compact: 37, tight: 31 };
-const HEAD = 42; // table header
+const ROW: Record<Density, number> = { roomy: 50, compact: 42, tight: 34 };
+const HEAD = 40; // table header
 const GROUP = 31; // group heading row
 
 /** Size of an element, kept up to date. */
@@ -42,9 +42,9 @@ export function DensityControl({ value, onChange }: { value: Pref; onChange: (p:
       <span>Rows</span>
       <SegInline value={value} onChange={onChange} items={[
         { id: "auto", label: "Auto", hint: "Picks the roomiest row size that still shows every row without scrolling" },
-        { id: "roomy", label: "Roomy", hint: "Two-line rows" },
-        { id: "compact", label: "Compact", hint: "One line per row" },
-        { id: "tight", label: "Tight", hint: "One line, smallest spacing" },
+        { id: "roomy", label: "Roomy", hint: "Tallest rows" },
+        { id: "compact", label: "Compact", hint: "Medium rows" },
+        { id: "tight", label: "Tight", hint: "Smallest rows" },
       ]} />
     </div>
   );

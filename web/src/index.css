@@ -118,25 +118,30 @@ a { color: var(--accent); }
 .mini { @apply ml-2 rounded-[5px] border border-line-input px-3 py-[6px] text-xs leading-none text-ink2 transition-colors hover:bg-panel2; }
 .mini-down { @apply text-down; }
 
-/* broker table: one set of rules so every table breathes the same way */
+/* broker table, in the manner of Zerodha Kite: plain headings, faint rules, one line per row, actions on hover */
 .bt { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 13px; }
-.bt th { position: sticky; top: 0; z-index: 10; background: #1b1b1c; color: #b0b0b0; font-size: 11px; font-weight: 500; letter-spacing: .05em; text-transform: uppercase; padding: 11px 16px; border-bottom: 1px solid #333; white-space: nowrap; }
-.bt td { padding: 10px 16px; border-bottom: 1px solid #2f2f30; white-space: nowrap; vertical-align: middle; font-variant-numeric: tabular-nums; }
-.bt tbody tr:hover td { background: #2d2f31; }
+.bt th { position: sticky; top: 0; z-index: 10; background: #252526; color: #a9a9a9; font-size: 12px; font-weight: 400; padding: 12px 14px; border-bottom: 1px solid #353536; white-space: nowrap; }
+.bt td { line-height: 20px; padding: 14px 14px; border-bottom: 1px solid #2d2d2e; white-space: nowrap; vertical-align: middle; font-variant-numeric: tabular-nums; }
+.bt tbody tr:hover td { background: #2b2d2f; }
+.bt tbody tr.closed td { color: #8f8f8f; }
 .bt .r { text-align: right; } .bt .l { text-align: left; }
-.bt tr.grp td { background: #1b1b1c; padding: 7px 16px; font-size: 12px; color: #c4c4c4; border-bottom: 1px solid #333; }
-.bt tr.note td { padding-top: 0; padding-bottom: 9px; font-size: 12px; border-bottom: 1px solid #2f2f30; }
+.bt tr.grp td { background: #1f1f20; padding: 8px 14px; font-size: 12px; color: #c4c4c4; border-bottom: 1px solid #353536; }
+.bt tr.note td { padding-top: 0; padding-bottom: 10px; font-size: 12px; border-bottom: 1px solid #2d2d2e; }
 .bt td.dim { color: #a9a9a9; }
+.bt tfoot td { position: sticky; bottom: 0; z-index: 10; background: #1f1f20; border-top: 1px solid #353536; border-bottom: 0; padding-top: 12px; padding-bottom: 12px; }
+.bt .acts { display: inline-flex; align-items: center; opacity: 0; transition: opacity .12s; }
+.bt td span, .bt td button { vertical-align: middle; }
+.bt tbody tr:hover .acts, .bt tbody tr:focus-within .acts { opacity: 1; }
+.bt[data-d="roomy"] td { padding-top: 14px; padding-bottom: 14px; }
+.bt[data-d="compact"] td { padding-top: 10px; padding-bottom: 10px; }
+.bt[data-d="tight"] td { padding-top: 6px; padding-bottom: 6px; }
+.bt[data-d="tight"] th, .bt[data-d="compact"] th { padding-top: 9px; padding-bottom: 9px; }
+.bt .mini { padding: 3px 10px; font-size: 12px; line-height: 1; margin-left: 6px; }
 .flash-up { animation: fup .5s ease-out; } .flash-down { animation: fdown .5s ease-out; }
 @keyframes fup { from { background: rgba(82,211,184,.28); } to { background: transparent; } }
 @keyframes fdown { from { background: rgba(255,92,92,.28); } to { background: transparent; } }
 
 /* density: row height comes from padding around one or two lines of 13px text */
-.bt[data-d="roomy"] td { padding: 10px 16px; } .bt[data-d="roomy"] th { padding: 12px 16px; }
-.bt[data-d="compact"] td { padding: 9px 12px; } .bt[data-d="compact"] th { padding: 10px 12px; }
-.bt[data-d="tight"] td { padding: 6px 10px; } .bt[data-d="tight"] th { padding: 8px 10px; }
-.bt[data-d="tight"] .mini, .bt[data-d="compact"] .mini { padding: 4px 9px; margin-left: 6px; }
-.bt tr.grp td { padding-top: 7px; padding-bottom: 7px; }
 .bt td.note-inline { max-width: 340px; overflow: hidden; text-overflow: ellipsis; }
 
 .bt td.ins { max-width: 360px; overflow: hidden; text-overflow: ellipsis; }

@@ -10,6 +10,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
   scrolling; manual override available. Columns merge or drop as a pane gets narrower, so nothing is cut off at the edge.
 - Checks collapsed into one dropdown button so they no longer push the tables down; one filter bar drives both tables.
 - Working orders are pinned to the top of the Orders page.
+- **Kite-style tables:** MIS / NRML / CNC product tags, Qty. as filled / total, a live LTP column on open orders, price with
+  trigger, status tags, plain column headings, a Total row under Positions and Modify / Cancel / Stop loss / Exit buttons that
+  appear on hover. The server streams prices for working orders as well as positions.
 
 ## [0.1.0]
 

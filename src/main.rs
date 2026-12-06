@@ -409,11 +409,20 @@ async fn book(State(a): State<Arc<App>>) -> R {
         rows.push(row);
     }
     rows.sort_by_key(|r| !r["open"].as_bool().unwrap_or(false));
-    let watch: Vec<(String, String)> = rows
+    // stream prices for open positions and for orders that are still waiting (the order book shows a live price)
+    let mut watch: Vec<(String, String)> = rows
         .iter()
         .filter(|r| r["open"] == true)
         .map(|r| (txt(r, "exchange"), txt(r, "token")))
         .collect();
+    watch.extend(
+        orders
+            .iter()
+            .filter(|o| o["_open"] == true)
+            .map(|o| (txt(o, "exchange"), txt(o, "_token"))),
+    );
+    watch.sort();
+    watch.dedup();
     a.feed.set_positions(&watch);
 
     let report = risk::check(&rows, &orders);
