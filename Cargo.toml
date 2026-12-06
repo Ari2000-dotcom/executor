@@ -6,7 +6,7 @@ description = "Local order execution desk for Angel One SmartAPI: place, modify 
 publish = false
 
 [dependencies]
-axum = { version = "0.7", features = ["ws"] }
+axum = { version = "0.8", features = ["ws"] }
 tokio = { version = "1", features = ["full"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "native-tls"] }
 tokio-tungstenite = { version = "0.24", features = ["native-tls"] }
