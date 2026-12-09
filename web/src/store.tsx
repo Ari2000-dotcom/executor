@@ -59,18 +59,18 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, [log, push]);
   const good = useCallback((title: string, message: string) => push({ good: true, title, message }), [push]);
   const refresh = useCallback(() => {
-    for (const k of ["session", "book", "funds", "trades", "holdings"]) qc.invalidateQueries({ queryKey: [k] });
+    for (const k of ["session", "book", "funds", "trades", "holdings", "gtt"]) qc.invalidateQueries({ queryKey: [k] });
   }, [qc]);
 
   // An order update from the exchange changes the row on screen at once; the full book follows a moment later.
   const patchOrder = useCallback((o: Record<string, string>) => {
     qc.setQueryData<Book>(["book"], (b) => {
       if (!b) return b;
-      const id = String(o.orderid);
-      const i = b.orders.findIndex((x) => String(x.orderid) === id);
+      const id = String(o.orderid || "");
+      const i = id ? b.orders.findIndex((x) => String(x.orderid) === id) : -1; // OCO rows have no order number
       if (i < 0) return b;
       const status = (o.orderstatus || o.status || b.orders[i]._status || "").toLowerCase();
-      const open = ["open", "trigger pending", "open pending", "modify pending", "validation pending", "put order req received", "after market order req received", "modify after market order req received"].includes(status);
+      const open = ["open", "trigger pending", "open pending", "modify pending", "modify validation pending", "modified", "cancel pending", "validation pending", "put order req received", "after market order req received", "modify after market order req received"].includes(status);
       const next: Order = { ...b.orders[i], filledshares: o.filledshares ?? b.orders[i].filledshares, averageprice: o.averageprice ?? b.orders[i].averageprice,
         price: o.price ?? b.orders[i].price, triggerprice: o.triggerprice ?? b.orders[i].triggerprice, quantity: o.quantity ?? b.orders[i].quantity,
         updatetime: o.updatetime || b.orders[i].updatetime, _status: status, _open: open, _note: ["rejected", "cancelled"].includes(status) && o.text ? o.text : b.orders[i]._note };

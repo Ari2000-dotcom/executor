@@ -10,6 +10,16 @@ so the program runs here and you look at it from your PC.
 4. Open http://127.0.0.1:8787 in a browser ON THE VPS (Remote Desktop). The footer should show the VPS public IP.
 5. Optional, start at boot: right-click install-autostart.ps1, Run with PowerShell as Administrator.
 
+Static IP bought from a proxy seller
+  Register THAT address on the app (not the VPS's), then add these lines to .env and restart Executor:
+     ANGEL_PROXY=https://your-proxy-host:443
+     ANGEL_PROXY_USER=the user name from the seller
+     ANGEL_PROXY_PASS=the password from the seller
+     ANGEL_PROXY_IP=the address you registered with Angel One
+  Only order calls use the proxy. If it is down they are NOT sent; use the Angel One app.
+  If Angel One answers "Invalid App", add  ANGEL_PROXY_ALL=1  so that every call uses the proxy.
+  The bottom bar of the page says which address orders go out from.
+
 Using it from your own PC (pick one)
   A. Remote Desktop into the VPS and use the browser there. Nothing to set up.
   B. SSH tunnel (needs the OpenSSH Server feature on the VPS):

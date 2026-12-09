@@ -8,10 +8,11 @@ import DeskPage from "./pages/DeskPage";
 import OrdersPage from "./pages/OrdersPage";
 import PositionsPage from "./pages/PositionsPage";
 import AccountPage from "./pages/AccountPage";
+import GttPage from "./pages/GttPage";
 import Toasts from "./components/Toasts";
 import { LoginDialog } from "./components/Dialogs";
 
-type Page = "trade" | "desk" | "orders" | "positions" | "account";
+type Page = "trade" | "desk" | "orders" | "positions" | "gtt" | "account";
 const KEY = "ex-page";
 
 export default function App() {
@@ -42,6 +43,7 @@ export default function App() {
     { id: "desk", label: "Desk", alert: danger ? "danger" : warn ? "warn" : undefined },
     { id: "orders", label: "Orders", badge: openOrders ? String(openOrders) : undefined },
     { id: "positions", label: "Positions", badge: openPos ? String(openPos) : undefined },
+    { id: "gtt", label: "GTT" },
     { id: "account", label: "Account" },
   ];
 
@@ -121,13 +123,16 @@ export default function App() {
         {visited.includes("desk") && <div className="h-full" hidden={page !== "desk"}><DeskPage /></div>}
         {visited.includes("orders") && <div className="h-full" hidden={page !== "orders"}><OrdersPage /></div>}
         {visited.includes("positions") && <div className="h-full" hidden={page !== "positions"}><PositionsPage /></div>}
+        {visited.includes("gtt") && <div className="h-full" hidden={page !== "gtt"}><GttPage /></div>}
         {visited.includes("account") && <div className="h-full overflow-y-auto" hidden={page !== "account"}><AccountPage /></div>}
       </main>
       <footer className="flex h-6 shrink-0 items-center gap-4 border-t border-line bg-side px-4 text-[11px] text-muted">
         <span>{session?.publicIp ? `Public IP ${session.publicIp}` : `Local IP ${session?.localIp ?? ""}`}</span>
         <span>{session ? `${session.scrips.toLocaleString("en-IN")} contracts loaded` : ""}</span>
         <span className="flex-1" />
-        <span>Orders go straight to the exchange</span>
+        {!session?.proxy ? <span>Orders go straight to the exchange</span>
+          : session.proxy.problem ? <span className="text-down" title={session.proxy.problem}>Order proxy problem: {session.proxy.problem}</span>
+          : <span className="text-up">{session.proxy.checked ? `Orders go through your proxy, from ${session.proxy.ip}` : "Checking the order proxy"}</span>}
       </footer>
       {login && <LoginDialog onClose={() => setLogin(false)} />}
       <Toasts />

@@ -47,7 +47,7 @@ export default function OrdersPage() {
         {q.data && <ChecksStrip issues={q.data.issues} />}
         <div className="flex-1" />
         <DensityControl value={pref} onChange={setPref} />
-        <button className="btn-ghost !px-3 !py-1.5 text-xs" disabled={!counts.open} onClick={acts.askCancelAll}>Cancel all open</button>
+        <button className="btn-ghost !px-3 !py-1.5 text-xs" disabled={!all.some((o) => o._open && !o._app_only)} onClick={acts.askCancelAll}>Cancel all open</button>
       </div>
       <FilterBar rows={all.map(facts)} f={f} set={set} reset={reset} right={<GroupToggle value={group} onChange={setGroup} />} />
       <div ref={box} className="min-h-0 flex-1 overflow-auto rounded-[10px] border border-line bg-panel">

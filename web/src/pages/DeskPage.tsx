@@ -82,7 +82,7 @@ export default function DeskPage() {
 
         <div ref={cRef} className="flex min-h-0 flex-col gap-3">
           <Pane title="Open orders" count={working.length} boxRef={wRef} style={{ flex: "0 1 auto", maxHeight: "62%", minHeight: 120 }}
-            right={<button className="btn-ghost !px-3 !py-1 text-xs" disabled={!working.length} onClick={acts.askCancelAll}>Cancel all</button>}>
+            right={<button className="btn-ghost !px-3 !py-1 text-xs" disabled={!working.some((o) => !o._app_only)} onClick={acts.askCancelAll}>Cancel all</button>}>
             {!loggedIn ? <div className="p-6 text-center text-[13px] text-muted">Log in to see orders.</div> :
               <OrdersTable rows={working} d={dWork} width={wBox.w} on={acts.orders} empty="Nothing is waiting at the exchange." />}
           </Pane>

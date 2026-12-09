@@ -21,7 +21,7 @@ function Row({ o, d, tier, cols, on }: { o: Order; d: Density; tier: number; col
   const sub = [expiryShort(o._expiry), tier >= 2 ? "" : o.exchange].filter(Boolean).join("  ");
   return (
     <Fragment>
-      <tr title={`${o.tradingsymbol}  ·  order ${o.orderid}${o.updatetime ? "  ·  " + o.updatetime : ""}${o._note ? "  ·  " + o._note : ""}`}
+      <tr title={`${o.tradingsymbol}  ·  order ${o.orderid || o.uniqueorderid || ""}${o._app_only ? "  ·  set in Angel One: see its prices and change or cancel it there" : ""}${o.updatetime ? "  ·  " + o.updatetime : ""}${o._note ? "  ·  " + o._note : ""}`}
         className={isFilled(o) ? "cursor-pointer" : ""} onClick={isFilled(o) ? () => on.manage(o) : undefined}>
         {tier === 0 && <td className="dim">{(o.updatetime || "").split(" ").pop()}</td>}
         <td><span className={`inline-block min-w-[46px] rounded-[3px] px-2 py-[3px] text-center text-[11px] leading-none ${buy ? "bg-up/14 text-up" : "bg-down/14 text-down"}`}>{buy ? "BUY" : "SELL"}</span></td>
@@ -33,11 +33,12 @@ function Row({ o, d, tier, cols, on }: { o: Order; d: Density; tier: number; col
           {!plain && <span className="mr-1.5 text-xs text-muted">{kind}</span>}
           {num(o.price) > 0 ? <span className="text-bright">{dash(o.price)}</span> : plain ? "-" : null}
           {num(o.triggerprice) > 0 && <span className="ml-2 text-xs text-muted">trg. {dash(o.triggerprice)}</span>}
+          {o._app_only && <span className="text-xs text-muted">in Angel One</span>}
         </td>
         <td><StatusTag o={o} />{num(o.averageprice) > 0 && isFilled(o) && <span className="num ml-2 text-xs text-muted" title="Average fill price">@ {dash(o.averageprice)}</span>}</td>
         <td className="act">
           <span className="acts">
-            {o._open && <><button className="mini" onClick={() => on.modify(o)}>Modify</button><button className="mini mini-down" onClick={() => on.cancel(o)}>Cancel</button></>}
+            {o._open && !o._app_only && <><button className="mini" onClick={() => on.modify(o)}>Modify</button><button className="mini mini-down" onClick={() => on.cancel(o)}>Cancel</button></>}
             {isFilled(o) && <button className="mini" onClick={(e) => { e.stopPropagation(); on.manage(o); }}>Manage</button>}
           </span>
         </td>
@@ -71,7 +72,7 @@ export default function OrdersTable({ rows, d, width, group = "none", on, empty 
         {groups.map((g) => (
           <Fragment key={g.label}>
             {group !== "none" && <tr className="grp"><td colSpan={cols}>{group === "expiry" ? expiryShort(g.label) : g.label}<span className="ml-3 text-muted">{g.rows.length} orders, {g.rows.filter((o) => o._open).length} open</span></td></tr>}
-            {g.rows.map((o) => <Row key={String(o.orderid)} o={o} d={d} tier={tier} cols={cols} on={on} />)}
+            {g.rows.map((o) => <Row key={String(o.orderid || o.uniqueorderid)} o={o} d={d} tier={tier} cols={cols} on={on} />)}
           </Fragment>
         ))}
       </tbody>

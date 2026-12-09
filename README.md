@@ -59,6 +59,9 @@ the dev URL to get fake data for checking screens; demo code is never part of a 
 | `ANGEL_PUBLIC_IP`, `ANGEL_LOCAL_IP`, `ANGEL_MAC` | Optional overrides for the headers Angel One asks for |
 | `ANGEL_BASE` | `https://apiconnect.angelone.in` (IPv4) or `https://apiconnect-v2.angelone.in` (IPv4/IPv6) |
 | `BIND` | Address to listen on. Default `127.0.0.1:8787`. Keep it local: the page has no password |
+| `ANGEL_PROXY`, `ANGEL_PROXY_USER`, `ANGEL_PROXY_PASS` | Optional HTTP or HTTPS proxy that gives order calls the registered static IP. No direct fallback |
+| `ANGEL_PROXY_IP` | The registered address, to warn when the proxy uses another one |
+| `ANGEL_PROXY_ALL`, `ANGEL_PROXY_BASE` | `1` sends every call through the proxy; Angel One address used through it (default `apiconnect-v2`) |
 
 ## Why a VPS
 

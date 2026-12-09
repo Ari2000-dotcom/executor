@@ -115,7 +115,7 @@ export default function TradePage({ onLogin }: { onLogin: () => void }) {
       const ids = r.orders.map((x) => x.orderid).join(", ");
       const what = `${o.transactiontype} ${o.quantity} ${o.tradingsymbol}`;
       if (r.error) {
-        fail({ ...r.error, title: `Only ${r.orders.length} order${r.orders.length > 1 ? "s" : ""} went out. ${r.unsent} units were NOT sent`, message: `${r.error.title}. ${r.error.message}`, hint: `Sent: ${ids}. Check the Orders page, then send the rest again.` });
+        fail({ ...r.error, title: `Only ${r.orders.length} order${r.orders.length > 1 ? "s" : ""} confirmed. ${r.unsent} units ${r.unsure ? "may or may not have gone" : "were NOT sent"}`, message: `${r.error.title}. ${r.error.message}`, hint: `Sent: ${ids}. Check the Orders page, then send the rest again.` });
       } else {
         const lines = [
           what,

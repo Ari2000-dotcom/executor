@@ -10,6 +10,7 @@ Served by the Executor on `BIND` (default `http://127.0.0.1:8787`). All replies 
 | POST | `/api/logout` | |
 | GET | `/api/book` | orders + positions + checker issues in one consistent snapshot |
 | GET | `/api/funds` `/api/trades` `/api/holdings` | account data |
+| GET | `/api/oco_check` | read only: each OCO order made in the Angel One app (its order book row, what Executor takes it to be, single order lookup) and the GTT rule list |
 | GET | `/api/search?q=` | instrument search (symbol, lot, expiry, strike, `max_qty`) |
 | GET | `/api/ltp?exchange=&symbol=&token=` | one-off price |
 | POST | `/api/feed/watch` | `{ items: [{ exchange, token }] }` extra live price subscriptions |
@@ -20,7 +21,11 @@ Served by the Executor on `BIND` (default `http://127.0.0.1:8787`). All replies 
 | POST | `/api/order/cancel` | `{ variety, orderid }` |
 | POST | `/api/order/cancel_all` | |
 | POST | `/api/exit` | `{ key, qty?, trim_sl? }` close a position (all or `qty` units) |
-| POST | `/api/stoploss` | `{ key, trigger, price, qty? }` stop loss limit on an open position |
+| POST | `/api/stoploss` | `{ key, trigger, price, qty?, allow_extra? }` stop loss limit on an open position; refused with `SL_EXISTS` if it would cover more than the position |
+| GET | `/api/gtt` | GTT rules that can still fire |
+| POST | `/api/gtt/create` `/api/gtt/modify` | `{ exchange, symboltoken, tradingsymbol, transactiontype, producttype, qty, triggerprice, price, gttType?, stoplosstriggerprice?, stoplossprice?, ltp?, id? }` |
+| POST | `/api/gtt/cancel` | `{ id, symboltoken, exchange }` |
+| POST | `/api/convert` | `{ key }` move a position to the other product |
 | WS | `/live` | events: `log`, `order`, `ticks`, `ws`, `feedws`, `session`, `notice` |
 
 Positions are keyed `EXCHANGE|token|product`.

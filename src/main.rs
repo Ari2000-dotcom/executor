@@ -8,7 +8,10 @@
 mod angel;
 mod errors;
 mod feed;
+mod gtt;
+mod oco;
 mod orderws;
+mod proxy;
 mod risk;
 mod scrips;
 mod totp;
@@ -88,11 +91,93 @@ fn is_open(status: &str) -> bool {
             | "trigger pending"
             | "open pending"
             | "modify pending"
+            | "modify validation pending"
+            | "modified"
+            | "cancel pending"
             | "validation pending"
             | "put order req received"
             | "after market order req received"
             | "modify after market order req received"
     )
+}
+
+fn status_of(o: &Value) -> String {
+    let s = txt(o, "orderstatus");
+    if s.is_empty() {
+        txt(o, "status")
+    } else {
+        s
+    }
+}
+
+/// An OCO order (stop loss and target) made in the Angel One app. The order book lists it with no order number, no
+/// status and without its two prices, so it cannot be changed or cancelled through the order API.
+fn is_app_oco(o: &Value) -> bool {
+    txt(o, "ordertype").starts_with("OCO") && txt(o, "orderid").is_empty()
+}
+
+/// Still waiting at Angel One.
+fn is_waiting(o: &Value) -> bool {
+    let status = status_of(o);
+    is_open(&status)
+        || (is_app_oco(o) && status.is_empty() && nf(o, "filledshares") < nf(o, "quantity"))
+}
+
+/// Adds _status, _open, _app_only and _note to a row of the order book.
+fn mark_order(o: &mut Value) {
+    let waiting = is_waiting(o);
+    let app_only = is_app_oco(o);
+    let mut status = status_of(o);
+    if app_only && waiting && status.is_empty() {
+        status = "oco active".into();
+    }
+    let reason = txt(o, "text");
+    let mut note = String::new();
+    if !reason.is_empty()
+        && (status.eq_ignore_ascii_case("rejected") || status.eq_ignore_ascii_case("cancelled"))
+    {
+        let e = AppError::from_broker("", &reason);
+        note = if e.title == errors::UNKNOWN {
+            reason.clone()
+        } else {
+            format!("{}. {}", e.title, e.hint)
+        };
+    }
+    o["_open"] = json!(waiting);
+    o["_app_only"] = json!(app_only);
+    o["_note"] = json!(note);
+    o["_status"] = json!(status);
+}
+
+/// Waiting orders that the API can cancel or modify.
+fn cancellable(book: &Value) -> Vec<Value> {
+    book.as_array()
+        .cloned()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|o| !is_app_oco(o) && is_open(&status_of(o)))
+        .collect()
+}
+
+/// The order book with every row marked. With the positions known, OCO orders that are over are not left open.
+fn marked_orders(book: &Value, positions: Option<&Value>) -> Vec<Value> {
+    let mut rows = book.as_array().cloned().unwrap_or_default();
+    rows.iter_mut().for_each(mark_order);
+    if let Some(p) = positions {
+        oco::settle(
+            &mut rows,
+            p.as_array().map(Vec::as_slice).unwrap_or_default(),
+        );
+    }
+    rows
+}
+
+/// Waiting OCO orders that only the Angel One app can cancel.
+fn app_ocos(book: &Value, positions: Option<&Value>) -> Vec<Value> {
+    marked_orders(book, positions)
+        .into_iter()
+        .filter(|o| o["_app_only"] == true && o["_open"] == true)
+        .collect()
 }
 
 fn pos_key(p: &Value) -> String {
@@ -125,6 +210,10 @@ async fn session(State(a): State<Arc<App>>) -> R {
             "totpAuto": !env("ANGEL_TOTP_SECRET").is_empty(),
         },
         "publicIp": a.angel.public_ip.read().await.clone(),
+        "proxy": match &a.angel.proxy {
+            Some(p) => p.status().await,
+            None => Value::Null,
+        },
         "localIp": a.angel.local_ip,
         "scrips": a.scrips.read().await.len(),
         "scripNote": a.scrip_note.read().await.clone(),
@@ -187,44 +276,54 @@ async fn funds(State(a): State<Arc<App>>) -> R {
 }
 
 async fn orders(State(a): State<Arc<App>>) -> R {
-    let book = a.angel.order_book().await?;
-    let mut list: Vec<Value> = book.as_array().cloned().unwrap_or_default();
-    list.reverse();
-    let out: Vec<Value> = list
-        .into_iter()
-        .map(|mut o| {
-            let status = {
-                let s = txt(&o, "orderstatus");
-                if s.is_empty() {
-                    txt(&o, "status")
-                } else {
-                    s
-                }
-            };
-            let reason = txt(&o, "text");
-            let mut note = String::new();
-            if !reason.is_empty()
-                && (status.eq_ignore_ascii_case("rejected")
-                    || status.eq_ignore_ascii_case("cancelled"))
-            {
-                let e = AppError::from_broker("", &reason);
-                note = if e.title == "Angel One rejected the request" {
-                    reason.clone()
-                } else {
-                    format!("{}. {}", e.title, e.hint)
-                };
-            }
-            o["_open"] = json!(is_open(&status));
-            o["_note"] = json!(note);
-            o["_status"] = json!(status);
-            o
-        })
-        .collect();
+    let (book, positions) = tokio::join!(a.angel.order_book(), a.angel.positions());
+    let mut out = marked_orders(&book?, positions.ok().as_ref());
+    out.reverse();
     ok(json!(out))
 }
 
 async fn trades(State(a): State<Arc<App>>) -> R {
     ok(a.angel.trade_book().await?)
+}
+
+/// Removes the account number from a broker reply, so the reply can be shared.
+fn strip_account(v: &mut Value) {
+    match v {
+        Value::Object(m) => {
+            m.retain(|k, _| !matches!(k.to_lowercase().as_str(), "clientid" | "clientcode"));
+            m.values_mut().for_each(strip_account);
+        }
+        Value::Array(l) => l.iter_mut().for_each(strip_account),
+        _ => {}
+    }
+}
+
+fn shareable(r: Result<Value, AppError>) -> Value {
+    match r {
+        Ok(mut v) => {
+            strip_account(&mut v);
+            v
+        }
+        Err(e) => json!({"error": err_json(&e)}),
+    }
+}
+
+/// Read only: every OCO order made in the Angel One app as the order book gives it, what Executor takes it to be,
+/// and what Angel One's single order lookup and GTT rule list say. Nothing is placed, changed or cancelled.
+async fn oco_check(State(a): State<Arc<App>>) -> R {
+    let book = a.angel.order_book().await?;
+    let positions = a.angel.positions().await.ok();
+    let mut orders = vec![];
+    for o in marked_orders(&book, positions.as_ref()) {
+        if o["_app_only"] != true {
+            continue;
+        }
+        let detail = shareable(a.angel.order_detail(&txt(&o, "uniqueorderid")).await);
+        let symbol = txt(&o, "tradingsymbol");
+        orders.push(json!({"symbol": symbol, "row": shareable(Ok(o)), "detail": detail}));
+    }
+    let gtt = shareable(a.angel.gtt_rules().await);
+    ok(json!({"oco_orders": orders, "gtt_rules": gtt}))
 }
 
 async fn holdings(State(a): State<Arc<App>>) -> R {
@@ -294,6 +393,11 @@ fn add_meta(row: &mut Value, inst: Option<&scrips::Instr>) {
         row["_lot"] = json!(i.lot);
         row["_max"] = json!(i.max_qty);
     } else {
+        // without the instrument list an order must still be matched to its position
+        let token = txt(row, "symboltoken");
+        if !token.is_empty() {
+            row["_token"] = json!(token);
+        }
         row["_under"] = json!(txt(row, "tradingsymbol").trim_end_matches("-EQ"));
         row["_opt"] = json!("EQ");
     }
@@ -307,32 +411,9 @@ async fn book(State(a): State<Arc<App>>) -> R {
     let all = a.scrips.read().await.clone();
     let idx = a.index.read().await.clone();
 
-    let mut orders: Vec<Value> = ob.as_array().cloned().unwrap_or_default();
+    let mut orders = marked_orders(&ob, Some(&raw_pos));
     orders.reverse();
     for o in orders.iter_mut() {
-        let status = {
-            let s = txt(o, "orderstatus");
-            if s.is_empty() {
-                txt(o, "status")
-            } else {
-                s
-            }
-        };
-        let reason = txt(o, "text");
-        let mut note = String::new();
-        if !reason.is_empty()
-            && (status.eq_ignore_ascii_case("rejected") || status.eq_ignore_ascii_case("cancelled"))
-        {
-            let e = AppError::from_broker("", &reason);
-            note = if e.title == "Angel One rejected the request" {
-                reason.clone()
-            } else {
-                format!("{}. {}", e.title, e.hint)
-            };
-        }
-        o["_open"] = json!(is_open(&status));
-        o["_note"] = json!(note);
-        o["_status"] = json!(status);
         let inst = scrips::find(
             &all,
             &idx,
@@ -429,6 +510,7 @@ async fn book(State(a): State<Arc<App>>) -> R {
     for r in rows.iter_mut() {
         let k = risk::key(&txt(r, "exchange"), &txt(r, "token"));
         r["sl_qty"] = json!(report.coverage.get(&k).copied().unwrap_or(0.0));
+        r["oco_qty"] = json!(report.oco.get(&k).copied().unwrap_or(0.0));
     }
     let count = |l: &str| report.issues.iter().filter(|i| i["level"] == l).count();
     ok(json!({
@@ -524,6 +606,116 @@ fn notice(a: &App, good: bool, title: &str, message: String, hint: &str) {
     );
 }
 
+/// What was just sent, so the check a few seconds later knows what is normal for it.
+#[derive(Clone, Copy, PartialEq)]
+enum Kind {
+    Entry,
+    Exit,
+    StopLoss,
+}
+
+/// What to tell the user about one sent order a few seconds later: title, message, what to do. None when all is
+/// well. `live` is true when the live order feed is connected, which already reports a rejected entry.
+fn verdict(
+    kind: Kind,
+    id: &str,
+    row: Option<&Value>,
+    live: bool,
+) -> Option<(String, String, &'static str)> {
+    let Some(o) = row else {
+        return Some((
+            "An order is missing from the order book".into(),
+            format!("Order number {id} is not in Angel One's order book 4 seconds after sending."),
+            "Press Refresh. If it is still missing, check the Angel One app before sending it again.",
+        ));
+    };
+    let symbol = txt(o, "tradingsymbol");
+    let status = status_of(o).to_lowercase();
+    let reason = || {
+        let raw = txt(o, "text");
+        let e = AppError::from_broker("", &raw);
+        if e.title == errors::UNKNOWN {
+            e.message
+        } else {
+            format!("{}. {}", e.title, e.message)
+        }
+    };
+    match (kind, status.as_str()) {
+        (Kind::Entry, "rejected") if !live => Some((
+            format!("Order rejected: {symbol}"),
+            reason(),
+            "Nothing was bought or sold by this order.",
+        )),
+        (Kind::StopLoss, "rejected" | "cancelled") => Some((
+            format!("Stop loss REJECTED on {symbol}"),
+            format!("Your position is NOT protected by this order. {}", reason()),
+            "Place the stop loss again from Positions, or in the Angel One app.",
+        )),
+        (Kind::Exit, "rejected" | "cancelled") => Some((
+            format!("Exit did NOT happen on {symbol}"),
+            format!("Your position is still open. {}", reason()),
+            "Exit again from Positions, or in the Angel One app. Check your stop loss too.",
+        )),
+        (Kind::Exit, "open") => Some((
+            format!("Exit not filled yet on {symbol}"),
+            "The exit order is still waiting. Angel One sends a market order as a limit order with a protection price, so a fast market can leave it unfilled.".into(),
+            "Change its price on the Orders page until it fills.",
+        )),
+        _ => None,
+    }
+}
+
+/// Looks at the order book 4 seconds after sending and raises whatever went wrong.
+fn follow_up(a: &Arc<App>, ids: Vec<String>, kind: Kind) {
+    let a = a.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(4)).await;
+        let Ok(book) = a.angel.order_book().await else {
+            notice(
+                &a,
+                false,
+                "Could not confirm the order",
+                "The order was sent, but Angel One's order book could not be read afterwards."
+                    .into(),
+                "Open the Orders page or the Angel One app and check it.",
+            );
+            return;
+        };
+        let rows = book.as_array().cloned().unwrap_or_default();
+        let live = a.ws_up.load(Ordering::Relaxed);
+        let problems = ids.iter().filter_map(|id| {
+            let row = rows.iter().find(|o| &txt(o, "orderid") == id);
+            verdict(kind, id, row, live)
+        });
+        // a split order fails the same way many times over: three messages are enough
+        for (title, message, hint) in problems.take(3) {
+            notice(&a, false, &title, message, hint);
+        }
+    });
+}
+
+/// Units already waiting as stop loss or OCO orders that would close the position `p`. `rows` are marked orders.
+fn stop_loss_units(rows: &[Value], p: &Value) -> f64 {
+    let side = if nf(p, "netqty") > 0.0 { "SELL" } else { "BUY" };
+    rows.iter()
+        .filter(|o| {
+            let kind = txt(o, "ordertype");
+            let token = txt(o, "symboltoken");
+            o["_open"] == true
+                && (kind.starts_with("STOPLOSS") || kind.starts_with("OCO"))
+                && txt(o, "transactiontype") == side
+                && txt(o, "exchange") == txt(p, "exchange")
+                && txt(o, "producttype") == txt(p, "producttype")
+                && if token.is_empty() {
+                    txt(o, "tradingsymbol") == txt(p, "tradingsymbol")
+                } else {
+                    token == txt(p, "symboltoken")
+                }
+        })
+        .map(|o| (nf(o, "quantity") - nf(o, "filledshares")).max(0.0))
+        .sum()
+}
+
 /// The stop loss order for `qty` units of an entry: opposite side, same instrument and product.
 /// Always a stop loss LIMIT order: `trigger` starts it, `price` is the worst price it may fill at.
 fn sl_order(entry: &Value, qty: u64, spec: &Value) -> Value {
@@ -603,7 +795,7 @@ async fn place(State(a): State<Arc<App>>, Json(mut b): Json<Value>) -> R {
         r.push((Instant::now(), dup_key.clone()));
     }
     let result = place_inner(&a, b, sl).await;
-    if result.is_err() {
+    if result.as_ref().is_err_and(|e| !e.may_have_gone()) {
         a.recent.lock().unwrap().retain(|(_, k)| *k != dup_key); // nothing went out, so a retry is fine
     }
     result
@@ -705,28 +897,7 @@ async fn place_inner(a: &Arc<App>, b: Value, sl: Option<Value>) -> R {
         );
     }
 
-    // Check, a few seconds later, that every order really is in the order book.
-    {
-        let (a2, ids2) = (a.clone(), ids.clone());
-        tokio::spawn(async move {
-            tokio::time::sleep(Duration::from_secs(4)).await;
-            if let Ok(book) = a2.angel.order_book().await {
-                let have: Vec<String> = book
-                    .as_array()
-                    .cloned()
-                    .unwrap_or_default()
-                    .iter()
-                    .map(|o| txt(o, "orderid"))
-                    .collect();
-                let missing: Vec<&String> = ids2.iter().filter(|i| !have.contains(i)).collect();
-                if !missing.is_empty() {
-                    notice(&a2, false, "An order is missing from the order book",
-                        format!("Order number{} {} {} not in Angel One's order book 4 seconds after sending.", if missing.len() > 1 { "s" } else { "" }, missing.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", "), if missing.len() > 1 { "are" } else { "is" }),
-                        "Press Refresh. If it is still missing, check the Angel One app before sending it again.");
-                }
-            }
-        });
-    }
+    follow_up(&a, ids.clone(), Kind::Entry);
     let armed = sl.is_some();
     if let (Some(spec), Some(rx)) = (sl, order_events) {
         tokio::spawn(protect(a.clone(), ids.clone(), b.clone(), spec, max, rx));
@@ -734,6 +905,7 @@ async fn place_inner(a: &Arc<App>, b: Value, sl: Option<Value>) -> R {
     ok(json!({
         "orders": sent, "total_ms": total_ms, "sliced": sent.len() > 1, "max_per_order": max,
         "error": err.as_ref().map(err_json), "unsent": unsent, "sl_armed": armed,
+        "unsure": err.as_ref().is_some_and(AppError::may_have_gone),
     }))
 }
 
@@ -1063,34 +1235,22 @@ async fn cancel(State(a): State<Arc<App>>, Json(b): Json<CancelBody>) -> R {
 }
 
 async fn open_orders(a: &App) -> Result<Vec<Value>, AppError> {
-    let book = a.angel.order_book().await?;
-    Ok(book
-        .as_array()
-        .cloned()
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|o| {
-            is_open(&{
-                let s = txt(o, "orderstatus");
-                if s.is_empty() {
-                    txt(o, "status")
-                } else {
-                    s
-                }
-            })
-        })
-        .collect())
+    Ok(cancellable(&a.angel.order_book().await?))
 }
 
 async fn cancel_all(State(a): State<Arc<App>>) -> R {
     let mut results = vec![];
-    for o in open_orders(&a).await? {
+    let book = a.angel.order_book().await?;
+    for o in cancellable(&book) {
         let id = txt(&o, "orderid");
         match a.angel.cancel(&txt(&o, "variety"), &id).await {
             Ok(_) => results.push(json!({"orderid": id, "symbol": txt(&o, "tradingsymbol"), "ok": true})),
             Err(e) => results.push(json!({"orderid": id, "symbol": txt(&o, "tradingsymbol"), "ok": false, "error": err_json(&e)})),
         }
     }
+    // looked up after the cancellations, so they are not held up
+    let positions = a.angel.positions().await.ok();
+    let app_only = app_ocos(&book, positions.as_ref()).len();
     let done = results.iter().filter(|r| r["ok"] == true).count();
     log(
         &a,
@@ -1100,7 +1260,16 @@ async fn cancel_all(State(a): State<Arc<App>>) -> R {
             results.len()
         ),
     );
-    ok(json!({"results": results}))
+    if app_only > 0 {
+        log(
+            &a,
+            "error",
+            format!(
+                "{app_only} OCO order(s) were NOT cancelled. Cancel them in the Angel One app."
+            ),
+        );
+    }
+    ok(json!({"results": results, "app_only": app_only}))
 }
 
 fn exit_order(p: &Value) -> Option<Value> {
@@ -1209,8 +1378,37 @@ async fn trim_stop_losses(a: &App, p: &Value, left: u64) -> Result<usize, AppErr
 /// A full exit first cancels waiting orders on that instrument (a stop loss left behind could open a new position).
 /// A partial exit (qty) leaves them and, by default, shrinks the stop loss to what is left.
 async fn exit(State(a): State<Arc<App>>, Json(b): Json<ExitBody>) -> R {
+    // A second exit before the first has filled would sell or buy the same units again.
+    let guard = format!("exit|{}", b.key);
+    {
+        let mut r = a.recent.lock().unwrap();
+        r.retain(|(at, _)| at.elapsed() < Duration::from_secs(10));
+        if r.iter()
+            .any(|(at, k)| *k == guard && at.elapsed() < Duration::from_secs(5))
+        {
+            return Err(AppError::new(
+                409,
+                "EXIT_BUSY",
+                "An exit was just sent",
+                "Sending it twice could leave you with a position on the other side.",
+                "Wait 5 seconds, look at Positions, then exit again only if something is still open.",
+            ));
+        }
+        r.push((Instant::now(), guard.clone()));
+    }
+    let result = exit_inner(&a, b).await;
+    if result.as_ref().is_err_and(|e| !e.may_have_gone()) {
+        a.recent.lock().unwrap().retain(|(_, k)| *k != guard);
+    }
+    result
+}
+
+async fn exit_inner(a: &Arc<App>, b: ExitBody) -> R {
     let positions = a.angel.positions().await?;
-    let waiting = open_orders(&a).await?;
+    // one order book call gives both lists, so an exit is not held up by the one-per-second book limit
+    let order_book = a.angel.order_book().await?;
+    let waiting = cancellable(&order_book);
+    let ocos = app_ocos(&order_book, Some(&positions));
     let mut results = vec![];
     for p in positions.as_array().cloned().unwrap_or_default() {
         if !b.key.is_empty() && pos_key(&p) != b.key {
@@ -1221,7 +1419,7 @@ async fn exit(State(a): State<Arc<App>>, Json(b): Json<ExitBody>) -> R {
         };
         let symbol = txt(&p, "tradingsymbol");
         let size = nf(&p, "netqty").abs() as u64;
-        let inst = instr_for(&a, &txt(&p, "exchange"), &txt(&p, "symboltoken"), &symbol).await;
+        let inst = instr_for(a, &txt(&p, "exchange"), &txt(&p, "symboltoken"), &symbol).await;
         let (lot, max) = inst
             .as_ref()
             .map(|i| (i.lot as u64, i.max_qty))
@@ -1242,11 +1440,13 @@ async fn exit(State(a): State<Arc<App>>, Json(b): Json<ExitBody>) -> R {
             )));
         }
         let partial = q < size;
+        let mut q = q;
         let mut cancelled = 0;
+        let mut kept: Vec<AppError> = vec![];
         if !partial {
             for o in &waiting {
                 let tok = token_for(
-                    &a,
+                    a,
                     &txt(o, "exchange"),
                     &txt(o, "tradingsymbol"),
                     &txt(o, "symboltoken"),
@@ -1255,30 +1455,72 @@ async fn exit(State(a): State<Arc<App>>, Json(b): Json<ExitBody>) -> R {
                 if txt(o, "exchange") == txt(&p, "exchange")
                     && tok == txt(&p, "symboltoken")
                     && txt(o, "producttype") == txt(&p, "producttype")
-                    && a.angel
-                        .cancel(&txt(o, "variety"), &txt(o, "orderid"))
-                        .await
-                        .is_ok()
                 {
-                    cancelled += 1;
+                    match a.angel.cancel(&txt(o, "variety"), &txt(o, "orderid")).await {
+                        Ok(_) => cancelled += 1,
+                        Err(e) => kept.push(e),
+                    }
                 }
             }
         }
-        let (sent, err, failed) = send_slices(&a, &order, &scrips::slice_qty(q, max)).await;
+        // A cancel is often refused because that order has just filled. Closing the old quantity again would then
+        // open a position on the other side, so the position is read again first.
+        if let Some(e) = kept.first() {
+            let now = a.angel.positions().await?;
+            let net = now
+                .as_array()
+                .and_then(|l| l.iter().find(|x| pos_key(x) == pos_key(&p)))
+                .map(|x| nf(x, "netqty"))
+                .unwrap_or(0.0);
+            let left = if (net > 0.0) == (nf(&p, "netqty") > 0.0) {
+                net.abs() as u64
+            } else {
+                0
+            };
+            if left == 0 {
+                notice(
+                    a,
+                    false,
+                    &format!("No exit order was needed on {symbol}"),
+                    "The position was already closed, probably by an order that filled a moment ago.".into(),
+                    "Check Positions and the Orders page.",
+                );
+                results.push(json!({"symbol": symbol, "ok": true, "orders": [], "cancelled": cancelled, "trimmed": 0, "exited": 0, "oco_left": 0}));
+                continue;
+            }
+            q = q.min(left);
+            notice(
+                a,
+                false,
+                &format!("A waiting order on {symbol} could not be cancelled"),
+                format!("{}. {} The exit is still being sent.", e.title, e.message),
+                "Check the Orders page. A leftover stop loss that fires later can open a new position.",
+            );
+        }
+        let (sent, err, failed) = send_slices(a, &order, &scrips::slice_qty(q, max)).await;
         if sent.is_empty() {
             let e = err.unwrap_or_else(AppError::session_over);
             log(
-                &a,
+                a,
                 "error",
                 format!("Exit failed for {symbol}: {}. {}", e.title, e.message),
             );
+            if cancelled > 0 {
+                notice(
+                    a,
+                    false,
+                    &format!("{symbol} may be open with NO stop loss"),
+                    format!("{cancelled} waiting order(s) were cancelled, but the exit did not go through. {}. {}", e.title, e.message),
+                    "Check Positions now. Exit again, or put the stop loss back.",
+                );
+            }
             results.push(json!({"symbol": symbol, "ok": false, "error": err_json(&e)}));
             continue;
         }
         let exited: u64 = sent.iter().map(|s| s["qty"].as_u64().unwrap_or(0)).sum();
         let ids: Vec<String> = sent.iter().map(|s| txt(s, "orderid")).collect();
         log(
-            &a,
+            a,
             "ok",
             format!(
                 "{} sent: {} {} {}. Order number {}.{}",
@@ -1294,14 +1536,21 @@ async fn exit(State(a): State<Arc<App>>, Json(b): Json<ExitBody>) -> R {
                 }
             ),
         );
+        follow_up(a, ids.clone(), Kind::Exit);
+        gtt_reminder(
+            a,
+            txt(&p, "exchange"),
+            txt(&p, "symboltoken"),
+            symbol.clone(),
+        );
         let mut trimmed = 0;
         if partial && b.trim_sl {
-            match trim_stop_losses(&a, &p, size - exited).await {
+            match trim_stop_losses(a, &p, size - exited).await {
                 Ok(n) => {
                     trimmed = n;
                     if n > 0 {
                         log(
-                            &a,
+                            a,
                             "ok",
                             format!(
                                 "Stop loss on {symbol} reduced to match the {} units left.",
@@ -1311,7 +1560,7 @@ async fn exit(State(a): State<Arc<App>>, Json(b): Json<ExitBody>) -> R {
                     }
                 }
                 Err(e) => notice(
-                    &a,
+                    a,
                     false,
                     &format!("Stop loss on {symbol} could not be reduced"),
                     format!(
@@ -1324,10 +1573,31 @@ async fn exit(State(a): State<Arc<App>>, Json(b): Json<ExitBody>) -> R {
                 ),
             }
         }
+        // Executor cannot cancel an OCO made in the Angel One app: say so, because one left behind can open a new position
+        let mut oco_left = 0.0;
+        for o in &ocos {
+            let tok = token_for(
+                a,
+                &txt(o, "exchange"),
+                &txt(o, "tradingsymbol"),
+                &txt(o, "symboltoken"),
+            )
+            .await;
+            if txt(o, "exchange") == txt(&p, "exchange") && tok == txt(&p, "symboltoken") {
+                oco_left += nf(o, "quantity") - nf(o, "filledshares");
+            }
+        }
+        if oco_left > 0.0 {
+            log(
+                a,
+                "error",
+                format!("Check in the Angel One app that the OCO order for {oco_left} units of {symbol} is gone. Executor cannot cancel it."),
+            );
+        }
         if let Some(e) = &err {
-            results.push(json!({"symbol": symbol, "ok": false, "error": err_json(e), "sent": exited, "unsent": failed}));
+            results.push(json!({"symbol": symbol, "ok": false, "error": err_json(e), "sent": exited, "unsent": failed, "oco_left": oco_left}));
         } else {
-            results.push(json!({"symbol": symbol, "ok": true, "orders": sent, "cancelled": cancelled, "trimmed": trimmed, "exited": exited}));
+            results.push(json!({"symbol": symbol, "ok": true, "orders": sent, "cancelled": cancelled, "trimmed": trimmed, "exited": exited, "oco_left": oco_left}));
         }
     }
     ok(json!({"results": results}))
@@ -1341,6 +1611,9 @@ struct SlBody {
     /// units to protect; leave out for the whole position
     #[serde(default)]
     qty: Option<u64>,
+    /// place it even though stop losses already cover this much of the position
+    #[serde(default)]
+    allow_extra: bool,
 }
 
 /// Puts a stop loss LIMIT order on an open position (all of it or `qty` units), on the opposite side. Split to the
@@ -1369,6 +1642,19 @@ async fn stoploss(State(a): State<Arc<App>>, Json(b): Json<SlBody>) -> R {
         return Err(AppError::input(format!(
             "You hold {size} units. Choose a quantity between 1 lot and {size}."
         )));
+    }
+    if !b.allow_extra {
+        let book = a.angel.order_book().await?;
+        let have = stop_loss_units(&marked_orders(&book, Some(&positions)), &p) as u64;
+        if have + net > size {
+            return Err(AppError::new(
+                409,
+                "SL_EXISTS",
+                "There is already a stop loss",
+                format!("Stop loss orders for {have} of your {size} units are already waiting. Adding {net} more would cover {} units. If both fire, the extra units open a new position.", have + net),
+                "Change the existing stop loss on the Orders page instead. Press 'Place anyway' only if you know the old one is gone.",
+            ));
+        }
     }
     let spec = json!({"trigger": b.trigger, "price": b.price});
     let inst = instr_for(
@@ -1414,7 +1700,238 @@ async fn stoploss(State(a): State<Arc<App>>, Json(b): Json<SlBody>) -> R {
             ids.join(", ")
         ),
     );
+    follow_up(&a, ids, Kind::StopLoss);
     ok(json!({"orders": sent, "error": err.as_ref().map(err_json), "unsent": failed}))
+}
+
+// ------------------------------------------------------------------ GTT rules
+
+async fn gtt_list(State(a): State<Arc<App>>) -> R {
+    let mut rules = a.angel.gtt_rules().await?;
+    strip_account(&mut rules);
+    let all = a.scrips.read().await.clone();
+    let idx = a.index.read().await.clone();
+    if let Some(list) = rules.as_array_mut() {
+        for r in list.iter_mut() {
+            let inst = scrips::find(
+                &all,
+                &idx,
+                &txt(r, "exchange"),
+                &txt(r, "symboltoken"),
+                &txt(r, "tradingsymbol"),
+            );
+            add_meta(r, inst);
+        }
+    }
+    ok(rules)
+}
+
+/// After an unclear failure the rule may exist already, so the user is told to look before trying again.
+fn gtt_failed(a: &App, what: &str, mut e: AppError) -> AppError {
+    if e.may_have_gone() {
+        e.hint = "Do not send it again yet. Press Refresh on the GTT page and check first.".into();
+    }
+    log(
+        a,
+        "error",
+        format!("GTT {what}: {}. {}", e.title, e.message),
+    );
+    e
+}
+
+/// Reads a rule back after writing it and says when Angel One did not store what was asked.
+async fn gtt_confirm(a: &App, id: &str, asked: &Value) -> Option<String> {
+    let warning = match a.angel.gtt_details(id).await {
+        Ok(stored) => gtt::read_back(asked, &stored),
+        Err(e) => Some(format!(
+            "Angel One accepted the rule, but it could not be read back to check it. {}",
+            e.title
+        )),
+    };
+    if let Some(w) = &warning {
+        notice(
+            a,
+            false,
+            "Check this GTT rule",
+            w.clone(),
+            "Open the GTT list in the Angel One app. Cancel the rule if it is not what you wanted.",
+        );
+    }
+    warning
+}
+
+async fn gtt_create(State(a): State<Arc<App>>, Json(b): Json<Value>) -> R {
+    let body = gtt::build_create(&b)?;
+    let key = format!("gtt|{body}");
+    {
+        let mut r = a.recent.lock().unwrap();
+        r.retain(|(at, _)| at.elapsed() < Duration::from_secs(10));
+        if r.iter().any(|(_, k)| *k == key) {
+            return Err(AppError::new(
+                409,
+                "DUPLICATE",
+                "The same GTT rule was just sent",
+                "An identical rule went out a few seconds ago.",
+                "Press Refresh on the GTT page before making another one.",
+            ));
+        }
+        r.push((Instant::now(), key.clone()));
+    }
+    let what = format!(
+        "{} {} {}",
+        txt(&body, "transactiontype"),
+        txt(&body, "qty"),
+        txt(&body, "tradingsymbol")
+    );
+    match a.angel.gtt_write("createRule", body.clone()).await {
+        Ok(d) => {
+            let id = txt(&d, "id");
+            log(&a, "ok", format!("GTT rule {id} created: {what}."));
+            let warning = gtt_confirm(&a, &id, &body).await;
+            ok(json!({"id": id, "warning": warning}))
+        }
+        Err(e) => {
+            if !e.may_have_gone() {
+                a.recent.lock().unwrap().retain(|(_, k)| *k != key);
+            }
+            Err(gtt_failed(&a, &format!("not created ({what})"), e))
+        }
+    }
+}
+
+async fn gtt_modify(State(a): State<Arc<App>>, Json(b): Json<Value>) -> R {
+    let body = gtt::build_modify(&b)?;
+    let id = txt(&body, "id");
+    match a.angel.gtt_write("modifyRule", body.clone()).await {
+        Ok(_) => {
+            log(&a, "ok", format!("GTT rule {id} changed."));
+            let warning = gtt_confirm(&a, &id, &body).await;
+            ok(json!({"id": id, "warning": warning}))
+        }
+        Err(e) => Err(gtt_failed(&a, &format!("rule {id} not changed"), e)),
+    }
+}
+
+async fn gtt_cancel(State(a): State<Arc<App>>, Json(b): Json<Value>) -> R {
+    let body = gtt::build_cancel(&b)?;
+    let id = txt(&body, "id");
+    match a.angel.gtt_write("cancelRule", body).await {
+        Ok(_) => {
+            log(&a, "ok", format!("GTT rule {id} cancelled."));
+            ok(json!({"id": id}))
+        }
+        Err(e) => Err(gtt_failed(&a, &format!("rule {id} not cancelled"), e)),
+    }
+}
+
+/// A GTT rule left on an instrument after an exit can open a new position when it fires, so it is pointed out.
+fn gtt_reminder(a: &Arc<App>, exchange: String, token: String, symbol: String) {
+    let a = a.clone();
+    tokio::spawn(async move {
+        let Ok(rules) = a.angel.gtt_rules().await else {
+            return;
+        };
+        let left = gtt::rows(&rules)
+            .iter()
+            .filter(|r| txt(r, "exchange") == exchange && txt(r, "symboltoken") == token)
+            .count();
+        if left > 0 {
+            notice(
+                &a,
+                false,
+                &format!("{symbol} still has a GTT rule"),
+                format!(
+                    "{left} GTT rule(s) are still active on it. They are not cancelled by an exit."
+                ),
+                "Open the GTT page and cancel or change them.",
+            );
+        }
+    });
+}
+
+// ------------------------------------------------------------------ convert position
+
+/// The convert request for the position row `p`, moving `qty` units to the other product.
+fn convert_body(p: &Value, qty: u64) -> Result<Value, AppError> {
+    let net = nf(p, "netqty");
+    let size = net.abs() as u64;
+    if size == 0 {
+        return Err(AppError::input("That position is already closed."));
+    }
+    if qty == 0 || qty > size {
+        return Err(AppError::input(format!(
+            "You hold {size} units. Choose a quantity between 1 and {size}."
+        )));
+    }
+    let old = txt(p, "producttype");
+    let derivative = matches!(txt(p, "exchange").as_str(), "NFO" | "BFO" | "MCX");
+    let new = match old.as_str() {
+        "INTRADAY" if derivative => "CARRYFORWARD",
+        "INTRADAY" => "DELIVERY",
+        "CARRYFORWARD" | "DELIVERY" | "MARGIN" => "INTRADAY",
+        _ => {
+            return Err(AppError::input(
+                "This kind of position cannot be converted here.",
+            ))
+        }
+    };
+    let mut body = json!({
+        "oldproducttype": old, "newproducttype": new,
+        "transactiontype": if net > 0.0 { "BUY" } else { "SELL" },
+        "quantity": qty, "type": "DAY",
+    });
+    for k in [
+        "exchange",
+        "symboltoken",
+        "tradingsymbol",
+        "symbolname",
+        "instrumenttype",
+        "priceden",
+        "pricenum",
+        "genden",
+        "gennum",
+        "precision",
+        "multiplier",
+        "boardlotsize",
+        "buyqty",
+        "sellqty",
+        "buyamount",
+        "sellamount",
+    ] {
+        body[k] = json!(txt(p, k));
+    }
+    Ok(body)
+}
+
+#[derive(Deserialize)]
+struct ConvertBody {
+    key: String,
+}
+
+async fn convert(State(a): State<Arc<App>>, Json(b): Json<ConvertBody>) -> R {
+    let positions = a.angel.positions().await?;
+    let p = positions
+        .as_array()
+        .and_then(|l| l.iter().find(|p| pos_key(p) == b.key))
+        .ok_or_else(|| {
+            AppError::input("That position is not open any more. Refresh and try again.")
+        })?;
+    let body = convert_body(p, nf(p, "netqty").abs() as u64)?;
+    let symbol = txt(p, "tradingsymbol");
+    let new = txt(&body, "newproducttype");
+    if let Err(mut e) = a.angel.convert_position(body).await {
+        if e.may_have_gone() {
+            e.hint = "Press Refresh on Positions and check the product before trying again.".into();
+        }
+        log(
+            &a,
+            "error",
+            format!("{symbol} not converted: {}. {}", e.title, e.message),
+        );
+        return Err(e);
+    }
+    log(&a, "ok", format!("{symbol} converted to {new}."));
+    ok(json!({"product": new}))
 }
 
 // ------------------------------------------------------------------ page and live feed
@@ -1492,6 +2009,16 @@ async fn main() {
         let a = angel.clone();
         tokio::spawn(async move { a.detect_public_ip().await });
     }
+    if angel.proxy.is_some() {
+        // checked at start and once a minute, so a dead proxy is seen before an order needs it
+        let a = angel.clone();
+        tokio::spawn(async move {
+            loop {
+                a.check_proxy().await;
+                tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+            }
+        });
+    }
     {
         let app = app.clone();
         tokio::spawn(async move {
@@ -1540,6 +2067,7 @@ async fn main() {
         .route("/api/book", get(book))
         .route("/api/feed/watch", post(feed_watch))
         .route("/api/orders", get(orders))
+        .route("/api/oco_check", get(oco_check))
         .route("/api/trades", get(trades))
         .route("/api/positions", get(positions))
         .route("/api/holdings", get(holdings))
@@ -1553,6 +2081,11 @@ async fn main() {
         .route("/api/order/cancel_all", post(cancel_all))
         .route("/api/exit", post(exit))
         .route("/api/stoploss", post(stoploss))
+        .route("/api/gtt", get(gtt_list))
+        .route("/api/gtt/create", post(gtt_create))
+        .route("/api/gtt/modify", post(gtt_modify))
+        .route("/api/gtt/cancel", post(gtt_cancel))
+        .route("/api/convert", post(convert))
         .with_state(app);
     let dist = std::path::PathBuf::from("web").join("dist");
     let router = if dist.join("index.html").exists() {
@@ -1638,6 +2171,89 @@ mod tests {
         // newest first: b (65) is cancelled entirely, then a loses 5 more
         let plan = trim_plan(&sls(&[("b", 65), ("a", 130)]), 125);
         assert_eq!(plan, vec![("b".to_string(), 0), ("a".to_string(), 125)]);
+    }
+
+    /// The shape Angel One's order book returns for an OCO order made in its app (identifiers replaced).
+    fn app_oco() -> Value {
+        json!({"orderid":"","uniqueorderid":"SE-test","ordertype":"OCO_LIMIT","orderstatus":"","status":"","variety":"NORMAL",
+               "exchange":"NFO","symboltoken":"42753","tradingsymbol":"NIFTY08DEC2625750PE","transactiontype":"BUY",
+               "producttype":"CARRYFORWARD","quantity":"715","filledshares":"0","unfilledshares":"0","price":0.0,"triggerprice":0.0})
+    }
+
+    #[test]
+    fn an_oco_from_the_angel_app_is_open_but_not_cancellable_here() {
+        let mut o = app_oco();
+        mark_order(&mut o);
+        assert_eq!(o["_open"], true);
+        assert_eq!(o["_app_only"], true);
+        assert_eq!(o["_status"], "oco active");
+        let book = json!([app_oco(), {"orderid":"1","ordertype":"LIMIT","orderstatus":"open"}]);
+        assert_eq!(cancellable(&book).len(), 1);
+        assert_eq!(cancellable(&book)[0]["orderid"], "1");
+        assert_eq!(app_ocos(&book, None).len(), 1);
+    }
+
+    #[test]
+    fn what_went_wrong_after_sending_is_said_in_words() {
+        let row = |st: &str| json!({"tradingsymbol":"NIFTYX","orderstatus":st,"text":"insufficient funds"});
+        let (title, message, _) =
+            verdict(Kind::StopLoss, "1", Some(&row("rejected")), true).unwrap();
+        assert!(title.contains("Stop loss REJECTED"));
+        assert!(message.contains("Not enough money"));
+        assert!(verdict(Kind::Exit, "1", Some(&row("open")), true).is_some());
+        assert!(verdict(Kind::Exit, "1", Some(&row("complete")), true).is_none());
+        // the live feed already reports a rejected entry
+        assert!(verdict(Kind::Entry, "1", Some(&row("rejected")), true).is_none());
+        assert!(verdict(Kind::Entry, "1", Some(&row("rejected")), false).is_some());
+        assert!(verdict(Kind::Entry, "1", None, true).is_some());
+    }
+
+    #[test]
+    fn existing_stop_losses_and_ocos_are_counted_for_one_position() {
+        let p = json!({"exchange":"NFO","symboltoken":"1","producttype":"CARRYFORWARD","netqty":"-715","tradingsymbol":"X"});
+        let o = |kind: &str, side: &str, token: &str| {
+            json!({"exchange":"NFO","symboltoken":token,"producttype":"CARRYFORWARD",
+            "tradingsymbol":"X","ordertype":kind,"transactiontype":side,"quantity":"325","filledshares":"0","_open":true})
+        };
+        let rows = vec![
+            o("STOPLOSS_LIMIT", "BUY", "1"),
+            o("OCO_LIMIT", "BUY", ""),
+            o("LIMIT", "BUY", "1"),
+            o("STOPLOSS_LIMIT", "SELL", "1"),
+            o("STOPLOSS_LIMIT", "BUY", "2"),
+        ];
+        assert_eq!(stop_loss_units(&rows, &p), 650.0);
+    }
+
+    #[test]
+    fn converting_swaps_intraday_and_carry_forward() {
+        let p = json!({"exchange":"NFO","symboltoken":"1","producttype":"INTRADAY","netqty":"-75","tradingsymbol":"X","sellqty":"75"});
+        let b = convert_body(&p, 75).unwrap();
+        assert_eq!(b["newproducttype"], "CARRYFORWARD");
+        assert_eq!(b["transactiontype"], "SELL");
+        assert_eq!(b["sellqty"], "75");
+        assert!(convert_body(&p, 150).is_err());
+    }
+
+    #[test]
+    fn a_finished_oco_or_a_blank_status_on_another_order_is_not_open() {
+        let mut done = app_oco();
+        done["orderstatus"] = json!("cancelled");
+        assert!(!is_waiting(&done));
+        let mut filled = app_oco();
+        filled["filledshares"] = json!("715");
+        assert!(!is_waiting(&filled));
+        assert!(!is_waiting(
+            &json!({"orderid":"1","ordertype":"LIMIT","orderstatus":"","quantity":"65"})
+        ));
+    }
+
+    #[test]
+    fn the_account_number_is_removed_before_a_reply_is_shared() {
+        let v = shareable(Ok(
+            json!([{"clientid":"A1","price":"57","child":{"clientCode":"A1","id":"9"}}]),
+        ));
+        assert_eq!(v, json!([{"price":"57","child":{"id":"9"}}]));
     }
 
     #[test]

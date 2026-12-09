@@ -6,7 +6,7 @@ import { useApp } from "./store";
 // The server spaces its calls so Angel One's per second limits are never crossed.
 export function useBook() {
   const { loggedIn } = useApp();
-  return useQuery({ queryKey: ["book"], queryFn: api.book, enabled: loggedIn, refetchInterval: 3000, retry: false });
+  return useQuery({ queryKey: ["book"], queryFn: api.book, enabled: loggedIn, refetchInterval: 2000, retry: false });
 }
 export function useFunds() {
   const { loggedIn } = useApp();

@@ -38,25 +38,34 @@ export type Session = {
   loggedIn: boolean; client: string | null; since: string | null; wsConnected: boolean; feedConnected: boolean;
   saved: { apiKey: string; client: string; pin: boolean; totpAuto: boolean };
   publicIp: string; localIp: string; scrips: number; scripNote: string;
+  proxy?: { ip: string; problem: string; checked: boolean; all: boolean } | null;
 };
 export type Funds = { cash: number; used: number; net: number; m2m: number; raw: Record<string, string> };
 export type Order = {
   orderid: string | number; variety: string; ordertype: string; producttype: string; duration: string; price: string | number; triggerprice: string | number;
   quantity: string | number; filledshares: string | number; tradingsymbol: string; transactiontype: "BUY" | "SELL"; exchange: string; symboltoken: string | null;
   averageprice: string | number; updatetime: string; _open: boolean; _note: string; _status: string;
+  /** an OCO made in the Angel One app: it has no order number and can only be changed there */
+  _app_only?: boolean; uniqueorderid?: string;
   _under: string; _expiry?: string; _strike?: number; _opt: "CE" | "PE" | "FUT" | "EQ"; _lot?: number; _max?: number; _token?: string;
 };
 export type Position = {
   key: string; exchange: string; symbol: string; token: string; product: string; net: number; avg: number; ltp: number; pnl: number; open: boolean;
-  buyqty: number; sellqty: number; sl_qty: number; base: number; buyavg: number; sellavg: number;
+  buyqty: number; sellqty: number; sl_qty: number; oco_qty?: number; base: number; buyavg: number; sellavg: number;
   _under: string; _expiry?: string; _strike?: number; _opt: "CE" | "PE" | "FUT" | "EQ"; _lot?: number; _max?: number;
 };
 export type Issue = { level: "danger" | "warn" | "info"; symbol: string; title: string; detail: string };
 export type Book = { orders: Order[]; positions: Position[]; total: number; issues: Issue[]; danger: number; warn: number };
+/** A GTT rule as Angel One lists it, with the instrument details added. */
+export type Gtt = {
+  id: string | number; status: string; tradingsymbol: string; symboltoken: string; exchange: string; transactiontype: "BUY" | "SELL"; producttype: string;
+  price: string | number; qty: string | number; triggerprice: string | number; stoplossprice?: string | number; stoplosstriggerprice?: string | number; gttType?: string;
+  _under: string; _expiry?: string; _strike?: number; _opt: "CE" | "PE" | "FUT" | "EQ"; _lot?: number;
+};
 export type SlSpec = { trigger: string; price: string };
 export type PlaceResult = {
   orders: { orderid: string; qty: number; ms: number }[]; total_ms: number; sliced: boolean; max_per_order: number;
-  error: ApiError | null; unsent: number; sl_armed: boolean;
+  error: ApiError | null; unsent: number; sl_armed: boolean; unsure?: boolean;
 };
 export type Trade = { filltime: string; tradingsymbol: string; transactiontype: string; producttype: string; fillsize: string; fillprice: string; tradevalue: string };
 export type Holdings = {
@@ -79,10 +88,15 @@ export const api = {
   place: (o: unknown) => call<PlaceResult>("/api/order/place", o),
   modify: (o: unknown) => call("/api/order/modify", o),
   cancel: (variety: string, orderid: string) => call("/api/order/cancel", { variety, orderid }),
-  cancelAll: () => call<{ results: { ok: boolean; error?: ApiError }[] }>("/api/order/cancel_all", {}),
+  cancelAll: () => call<{ results: { ok: boolean; error?: ApiError }[]; app_only?: number }>("/api/order/cancel_all", {}),
   exit: (key: string, qty?: number, trim_sl = true) =>
-    call<{ results: { ok: boolean; symbol: string; error?: ApiError; exited?: number; trimmed?: number; unsent?: number }[] }>("/api/exit", { key, qty, trim_sl }),
-  stoploss: (b: { key: string; trigger: string; price: string; qty?: number }) => call<{ orders: { orderid: string; qty: number }[]; error: ApiError | null; unsent: number }>("/api/stoploss", b),
+    call<{ results: { ok: boolean; symbol: string; error?: ApiError; exited?: number; trimmed?: number; unsent?: number; oco_left?: number }[] }>("/api/exit", { key, qty, trim_sl }),
+  stoploss: (b: { key: string; trigger: string; price: string; qty?: number; allow_extra?: boolean }) => call<{ orders: { orderid: string; qty: number }[]; error: ApiError | null; unsent: number }>("/api/stoploss", b),
+  gtt: () => call<Gtt[]>("/api/gtt"),
+  gttCreate: (b: unknown) => call<{ id: string; warning: string | null }>("/api/gtt/create", b),
+  gttModify: (b: unknown) => call<{ id: string; warning: string | null }>("/api/gtt/modify", b),
+  gttCancel: (b: { id: string; symboltoken: string; exchange: string }) => call("/api/gtt/cancel", b),
+  convert: (key: string) => call<{ product: string }>("/api/convert", { key }),
   watch: (items: { exchange: string; token: string }[]) => call("/api/feed/watch", { items }),
 };
 
@@ -95,7 +109,14 @@ export const inr = (x: number, d = 2) => Number(x || 0).toLocaleString("en-IN", 
 export const sgn = (x: number) => (x > 0 ? "+" : "") + inr(x);
 export const dash = (x: unknown) => (Math.abs(num(x)) < 0.005 ? "-" : inr(num(x)));
 
-export const KIND: Record<string, string> = { MARKET: "Market", LIMIT: "Limit", STOPLOSS_LIMIT: "SL-L", STOPLOSS_MARKET: "SL-M" };
+export const KIND: Record<string, string> = { MARKET: "Market", LIMIT: "Limit", STOPLOSS_LIMIT: "SL-L", STOPLOSS_MARKET: "SL-M", OCO_LIMIT: "OCO" };
+
+/** Shown after an exit when an OCO made in the Angel One app is still waiting there. */
+export const ocoLeft = (units: number): ApiError => ({
+  code: "OCO_LEFT", title: "Check the OCO order in Angel One",
+  message: `Make sure the OCO order for ${units} units is gone there. Executor cannot cancel it.`,
+  hint: "If it is still there and triggers, it can open a new position.", broker: "",
+});
 export const PRODUCT: Record<string, string> = { CARRYFORWARD: "Carry forward", INTRADAY: "Intraday", DELIVERY: "Delivery", MARGIN: "Margin" };
 export const isDeriv = (ex: string) => ["NFO", "BFO", "MCX"].includes(ex);
 export const productPairs = (ex: string): [string, string][] =>

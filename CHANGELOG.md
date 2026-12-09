@@ -4,7 +4,31 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+### Fixed
+- OCO orders made in the Angel One app (`OCO_LIMIT`, no order number, blank status) now show under open orders and count
+  as stop loss cover. Angel One's order book does not give their prices or a way to cancel them, so exit and cancel all
+  say to do that in the Angel One app.
+- An OCO order that has ended is no longer counted again beside the new one. Angel One keeps it in the order book
+  unchanged, so Executor now marks it `oco closed` when the position was closed after it was placed, and `oco old` (with
+  a warning) when a newer OCO already covers the whole position.
+- An OCO timed in the same second as the trade that closed its position is now counted as ended.
+- Exit: a refused cancel is reported and the position is read again before sending, so a stop loss that has just filled
+  does not lead to a second, opposite trade. A refused exit after the stop loss was cancelled is warned about. A second
+  exit of the same position within 5 seconds is refused.
+- Exit and stop loss orders are checked 4 seconds after sending; rejections, and exits still unfilled, are announced.
+- A second stop loss that would cover more than the position is refused unless "Place anyway" is pressed.
+- After a timeout or other unclear answer the double-click guard stays, and the screen no longer says "not sent".
+- Errors: plain words for every documented code, the GTT codes one by one, "not a registered IP", "Invalid App",
+  "OrderId not found" and common rejection reasons. An unknown one shows Angel One's own words.
+- Orders and positions are re-read every 2 seconds instead of 3.
+
 ### Added
+- **GTT page:** list, create, change and cancel GTT rules (single, or stop loss with target). Each new rule is read back
+  from Angel One. Angel's API documents promise GTT only for NSE and BSE with Delivery or Margin.
+- **Convert:** move a position between Intraday and Carry forward or Delivery.
+- **Order proxy:** with `ANGEL_PROXY` set in `.env`, place, modify, cancel and GTT changes go through that HTTP or HTTPS
+  proxy to Angel One's IPv6 capable address, so they come from the static IP registered there. There is no fallback to a
+  direct connection. The bottom bar shows the address the proxy really goes out from and warns when it fails.
 - **Desk:** positions, working orders and order history on one screen, all live. Side by side on wide screens, stacked on narrow ones.
 - **Auto-fit row density:** the roomiest row size (roomy, compact or tight, never below 30px with 13px text) where every row fits without
   scrolling; manual override available. Columns merge or drop as a pane gets narrower, so nothing is cut off at the edge.

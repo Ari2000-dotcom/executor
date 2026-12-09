@@ -117,6 +117,8 @@ export function StopLossDialog({ pos, onClose }: { pos: Position; onClose: () =>
   const [err, setErr] = useState<ApiError | string | null>(null);
   const [busy, setBusy] = useState(false);
   const side = long ? "SELL" : "BUY";
+  // the server said a stop loss is already there: pressing again places it on purpose
+  const anyway = typeof err === "object" && err?.code === "SL_EXISTS";
   // a long position was bought, so the stop loss sits below its average price; a short sits above
   const plan = slPlan({ entryIsBuy: long, ref: pos.avg || live, mode, pct, price, gap, tick: 0.05 });
   const go = async () => {
@@ -124,7 +126,7 @@ export function StopLossDialog({ pos, onClose }: { pos: Position; onClose: () =>
     setBusy(true); setErr(null);
     try {
       saveGap(gap);
-      const d = await api.stoploss({ key: pos.key, trigger: plan.trigger.toFixed(2), price: plan.limit.toFixed(2) });
+      const d = await api.stoploss({ key: pos.key, trigger: plan.trigger.toFixed(2), price: plan.limit.toFixed(2), allow_extra: anyway });
       log("ok", `Stop loss placed on ${pos.symbol}.`);
       const n = d.orders.length;
       if (d.error) fail({ ...d.error, title: `Only ${n} stop loss order${n > 1 ? "s" : ""} went out. ${d.unsent} units are NOT protected`, message: `${d.error.title}. ${d.error.message}` });
@@ -139,6 +141,9 @@ export function StopLossDialog({ pos, onClose }: { pos: Position; onClose: () =>
           You hold {pos.net} units at an average of {inr(pos.avg)}. A {side} stop loss limit order for {Math.abs(pos.net)} units will wait at the exchange.
           When the price touches the trigger, it becomes a limit order at the limit price. Anything bigger than the exchange limit per order is split automatically.
         </p>
+        {(pos.oco_qty ?? 0) > 0 && <p className="rounded-[8px] bg-warn px-3 py-2 text-[13px] text-warn-ink">
+          An OCO order set in Angel One already covers {pos.oco_qty} units. If you add this stop loss as well, both can fill and leave you with a new position.
+        </p>}
         <div className="grid grid-cols-2 gap-3">
           <div><span className="label">Set the trigger by</span>
             <Seg value={mode} onChange={setMode} items={[{ id: "pct", label: "% from average" }, { id: "price", label: "Price" }]} /></div>
@@ -155,7 +160,7 @@ export function StopLossDialog({ pos, onClose }: { pos: Position; onClose: () =>
         <ErrorBox error={err ?? (plan.error && (gap || price) ? plan.error : null)} />
         <div className="flex justify-end gap-2 pt-1">
           <button type="button" className="btn-ghost" onClick={onClose}>Cancel</button>
-          <button type="submit" className="btn-primary" disabled={busy || !!plan.error}>Place stop loss</button>
+          <button type="submit" className="btn-primary" disabled={busy || !!plan.error}>{anyway ? "Place anyway" : "Place stop loss"}</button>
         </div>
       </form>
     </Modal>

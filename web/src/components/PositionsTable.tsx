@@ -8,7 +8,7 @@ import type { Density } from "./density";
 import { groupRows, type GroupBy } from "./Filters";
 import { InstrumentCell } from "./InstrumentCell";
 
-export type PositionHandlers = { addSl: (p: Position) => void; exit: (p: Position) => void };
+export type PositionHandlers = { addSl: (p: Position) => void; exit: (p: Position) => void; convert: (p: Position) => void };
 
 /** Booked profit or loss plus the open quantity at the latest streamed price. */
 export const livePnl = (p: Position) => {
@@ -21,7 +21,9 @@ function Cover({ p, label }: { p: Position; label: boolean }) {
   const size = Math.abs(p.net), c = p.sl_qty;
   const tone = c === size ? "text-up" : c > size ? "text-down" : "text-warn-ink";
   const word = c === size ? "Protected" : c === 0 ? "No stop loss" : c > size ? "Over-covered" : "Partly";
-  return <span className={tone} title="Stop loss units waiting / position units">{label && <>{word} </>}<span className="num text-xs">{c}/{size}</span></span>;
+  const oco = (p.oco_qty ?? 0) > 0;
+  return <span className={tone} title={oco ? `Stop loss units waiting / position units. ${p.oco_qty} of them are an OCO set in Angel One; check its prices there.` : "Stop loss units waiting / position units"}>
+    {label && <>{word} </>}<span className="num text-xs">{c}/{size}</span>{oco && <span className="ml-1 text-[10px] text-muted">OCO</span>}</span>;
 }
 
 function Row({ p, d, tier, on }: { p: Position; d: Density; tier: number; on: PositionHandlers }) {
@@ -41,7 +43,7 @@ function Row({ p, d, tier, on }: { p: Position; d: Density; tier: number; on: Po
       <td className={`r ${p.open || pnl ? (pnl >= 0 ? "text-up" : "text-down") : "text-muted"}`}>{sgn(pnl)}</td>
       {tier < 1 && <td className={`r ${chg === null ? "" : chg >= 0 ? "text-up" : "text-down"}`}>{chg === null ? "" : `${chg >= 0 ? "+" : ""}${chg.toFixed(2)}%`}</td>}
       <td className="r"><Cover p={p} label={tier === 0} /></td>
-      <td className="act">{p.open && <span className="acts"><button className="mini" onClick={() => on.addSl(p)}>{tier >= 1 ? "SL" : "Stop loss"}</button><button className="mini mini-down" onClick={() => on.exit(p)}>Exit</button></span>}</td>
+      <td className="act">{p.open && <span className="acts"><button className="mini" onClick={() => on.addSl(p)}>{tier >= 1 ? "SL" : "Stop loss"}</button><button className="mini" title="Change between Intraday and Carry forward or Delivery" onClick={() => on.convert(p)}>{tier >= 1 ? "Conv." : "Convert"}</button><button className="mini mini-down" onClick={() => on.exit(p)}>Exit</button></span>}</td>
     </tr>
   );
 }

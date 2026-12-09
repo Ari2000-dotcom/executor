@@ -135,61 +135,36 @@ impl AppError {
         )
     }
 
+    /// The request may have reached Angel One even though no good answer came back, so sending it again
+    /// can create a second order.
+    pub fn may_have_gone(&self) -> bool {
+        matches!(
+            self.code.as_str(),
+            "TIMEOUT" | "NETWORK" | "BAD_REPLY" | "BROKER_DOWN" | "AB1004" | "AB2001"
+        )
+    }
+
     /// Turn a broker error code and its raw text into plain language.
     pub fn from_broker(code: &str, raw: &str) -> Self {
         let low = raw.to_lowercase();
-        let (title, message, hint): (&str, String, &str) = match code {
-            "AG8001" => ("Login is no longer valid", "The login token was not accepted.".into(), "Log in again."),
-            "AG8002" => ("Login expired", "The login token has run out.".into(), "The app tries to renew it by itself. If it cannot, log in again."),
-            "AG8003" => ("Login missing", "The request went out without a login token.".into(), "Log in again."),
-            "AB8050" | "AB8051" => ("Session cannot be renewed", "The refresh token is invalid or expired.".into(), "Log in again with a fresh TOTP code."),
-            "AB1000" => ("Wrong client code or PIN", "Angel One did not accept the client code or PIN.".into(), "Check both. Repeated wrong attempts can lock the account."),
-            "AB1001" | "AB1032" => ("Client code not found", "Angel One does not know this client code.".into(), "Check the client code, for example A123456."),
-            "AB1002" => ("PIN has the wrong length", "The PIN must be the 4 digit trading PIN.".into(), "Correct it and try again."),
-            "AB1003" => ("Client already exists", "Angel One says this client is already registered.".into(), "Just log in."),
-            "AB1004" | "AB2001" => ("Angel One had a temporary problem", "Something went wrong on their side.".into(), "Wait a little and try again. Check the Orders tab before re-sending an order."),
-            "AB1005" => ("Wrong user type", "The request was not marked as a normal user.".into(), "This is a bug in the app. Please report it."),
-            "AB1006" => ("This account is blocked for trading", "Angel One has blocked this client from placing trades.".into(), "Contact Angel One support. Nothing can be placed until they lift it."),
-            "AB1007" => ("Angel One could not process this", "The broker's order system returned an error.".into(), "Read the broker note below. For login this usually means a wrong PIN or code. If you just placed this order, wait a few seconds and try again."),
-            "AB1008" => ("Order variety not allowed", "The order type combination is not valid for this instrument.".into(), "Choose Normal or Stop loss properly."),
-            "AB1009" | "AB1018" => ("Instrument not found", "Angel One does not recognise this symbol or token.".into(), "Pick the instrument again from the search list. Contracts expire, so an old symbol will fail."),
-            "AB1010" => ("Trading session expired", "The broker-side trading session has ended.".into(), "Log in again."),
-            "AB1011" => ("Not logged in at Angel One", "The broker says this client has no active login.".into(), "Log in again."),
-            "AB1012" => ("Product type not allowed", "This product (Intraday, Delivery, Carry forward) is not allowed for the instrument.".into(), "Pick another product. Futures and options use Carry forward or Intraday."),
-            "AB1013" => ("Order not found", "Angel One has no order with that number.".into(), "Refresh the Orders tab. It may already be completed or cancelled."),
-            "AB1014" => ("Trade not found", "No matching trade exists today.".into(), "Refresh and check again."),
-            "AB1015" => ("No holdings", "You do not hold any shares in the demat account.".into(), "Nothing to show."),
-            "AB1016" => ("No open positions", "There are no positions for today.".into(), "Nothing to show."),
-            "AB1017" => ("Could not convert position", "Angel One refused to change the product of this position.".into(), "Check that the quantity and product are valid."),
-            "AB2000" => ("Angel One gave no reason", "The error was not specified.".into(), "Try again. If it repeats, check the Orders tab and call support."),
-            "AB2002" => ("Bracket orders are blocked", "ROBO or bracket orders are switched off for this account.".into(), "Use a normal order with a separate stop loss order."),
-            "AB4008" => ("Order tag too long", "The tag must be fewer than 20 characters.".into(), "Shorten the tag."),
-            "AB4018" => ("Symbol token missing", "The instrument has no token.".into(), "Pick the instrument from the search list."),
-            "AB9000" => ("Angel One had a temporary problem", "GTT service internal error.".into(), "Try again shortly."),
-            "AB9001" | "AB9006" | "AB9007" | "AB9008" | "AB9009" | "AB9010" | "AB9011" | "AB9012" | "AB9013" | "AB9014" | "AB9015" | "AB9016" => (
-                "GTT rule rejected",
-                "Angel One did not accept one of the values in the GTT rule.".into(),
-                "Check quantity, price, trigger price and symbol.",
-            ),
-            _ => {
-                if low.contains("insufficient") {
-                    ("Not enough funds", "The account does not have enough margin for this order.".into(), "Check Funds. Reduce the quantity or add funds.")
-                } else if low.contains("totp") || low.contains("otp") {
-                    ("TOTP code not accepted", "The 6 digit code is wrong or has just expired.".into(), "Type the current code from the authenticator app. Codes change every 30 seconds.")
-                } else if low.contains("invalid") && (low.contains("pin") || low.contains("password") || low.contains("login")) {
-                    ("Wrong client code or PIN", "Angel One did not accept the client code or PIN.".into(), "Check both. Repeated wrong attempts can lock the account.")
-                } else if low.contains("ip") && (low.contains("static") || low.contains("whitelist") || low.contains("not allowed") || low.contains("mismatch")) {
-                    ("This computer's IP is not allowed", "The app key only works from the IP registered with Angel One.".into(), "Open the SmartAPI portal, My Apps, and set this computer's public IP. It is shown in the footer.")
-                } else if low.contains("circuit") || low.contains("price band") {
-                    ("Price outside the allowed range", "The price is beyond the exchange limits for this instrument.".into(), "Use a price within the circuit limits.")
-                } else if low.contains("market") && low.contains("closed") {
-                    ("Market is closed", "The exchange is not accepting orders now.".into(), "Orders sent after hours go in as AMO orders.")
-                } else if low.contains("lot") || low.contains("multiple") {
-                    ("Quantity is not valid", "For futures and options the quantity must be a whole number of lots.".into(), "Quantity here is in units: lots times lot size.")
+        // Under these codes Angel One reports many different problems, so its own words say more than the code does.
+        let vague = matches!(code, "" | "AB1004" | "AB1007" | "AB2000" | "AB2001");
+        let found = if vague {
+            by_words(&low).or_else(|| by_code(code))
+        } else {
+            by_code(code).or_else(|| by_words(&low))
+        };
+        let (title, message, hint) = match found {
+            Some((t, m, h)) => (t, m.to_string(), h),
+            None => (
+                UNKNOWN,
+                if raw.trim().is_empty() {
+                    "Angel One refused it and gave no reason.".to_string()
                 } else {
-                    ("Angel One rejected the request", "The broker gave an error the app does not know yet.".into(), "Read the broker note below.")
-                }
-            }
+                    format!("Angel One refused it. Its reason, in its own words: {}", raw.trim())
+                },
+                "Check the Orders page before trying again. If you cannot tell what is wrong, use the Angel One app.",
+            ),
         };
         Self {
             http: if code.starts_with("AG80") || code.starts_with("AB805") {
@@ -204,6 +179,207 @@ impl AppError {
             broker: raw.into(),
         }
     }
+}
+
+/// The title used when neither the code nor the words are recognised.
+pub const UNKNOWN: &str = "Angel One rejected the request";
+
+type Plain = (&'static str, &'static str, &'static str);
+
+/// Error codes from the SmartAPI docs, and a few Angel One sends that the docs leave out.
+fn by_code(code: &str) -> Option<Plain> {
+    Some(match code {
+        "AG8001" => ("Login is no longer valid", "Angel One did not accept your login.", "Log in again."),
+        "AG8002" => ("Login expired", "Your login has run out.", "The app tries to renew it by itself. If it cannot, log in again."),
+        "AG8003" => ("Login missing", "The request went out without your login.", "Log in again."),
+        "AG8004" | "AB1034" => ("The API key was not accepted", "Angel One does not accept this API key, or cannot find the app it belongs to.", "Log in again with the key of your Trading app from the SmartAPI portal, My Apps."),
+        "AG7002" => ("This internet address is not allowed", "Orders are accepted only from the static IP registered on your app key.", "Check that the bottom bar shows your registered IP. Change IPs only in the SmartAPI portal, My Apps."),
+        "AB8050" | "AB8051" => ("Login cannot be renewed", "The saved login has run out.", "Log in again with a fresh TOTP code."),
+        "AB1000" => ("Wrong client code or PIN", "Angel One did not accept the client code or PIN.", "Check both. Too many wrong tries can lock the account."),
+        "AB1001" | "AB1032" => ("Client code not found", "Angel One does not know this client code.", "Check the client code, for example A123456."),
+        "AB1002" => ("PIN has the wrong length", "The PIN must be your 4 digit trading PIN.", "Correct it and try again."),
+        "AB1003" => ("Client already exists", "Angel One says this client is already registered.", "Just log in."),
+        "AB1004" | "AB2001" => ("Angel One had a temporary problem", "Something went wrong on their side.", "Check the Orders page first. If the order is not there, wait a little and send it again."),
+        "AB1005" => ("Wrong user type", "The request was not marked as a normal user.", "This is a fault in Executor. Please report it."),
+        "AB1006" => ("This account is blocked for trading", "Angel One has stopped this account from trading.", "Contact Angel One support. Nothing can be placed until they lift it."),
+        "AB1007" => ("Angel One could not process this", "Its order system returned an error.", "Read Angel One's words below. If you just placed this order, wait a few seconds and try again."),
+        "AB1008" => ("This kind of order is not allowed here", "The order type does not fit this instrument.", "Use a normal order or a stop loss order."),
+        "AB1009" | "AB1018" => ("Instrument not found", "Angel One does not recognise this contract.", "Pick it again from the search list. Expired contracts no longer work."),
+        "AB1010" => ("Trading session expired", "Angel One has ended the trading session.", "Log in again."),
+        "AB1011" => ("Not logged in at Angel One", "Angel One says you are not logged in.", "Log in again."),
+        "AB1012" => ("Product not allowed", "Intraday, Delivery or Carry forward: this one cannot be used for this instrument.", "Futures and options use Carry forward or Intraday. Shares use Delivery or Intraday."),
+        "AB1013" | "AB3001" => ("Order not found", "Angel One has no open order with that number.", "Refresh the Orders page. It has probably already been completed or cancelled."),
+        "AB1014" => ("Trade not found", "There is no such trade today.", "Refresh and check again."),
+        "AB1015" => ("No holdings", "You have no shares in your demat account.", "Nothing to show."),
+        "AB1016" => ("No open positions", "There are no positions today.", "Nothing to show."),
+        "AB1017" => ("The position could not be converted", "Angel One refused to change the product of this position.", "Check that you have enough money for the new product and that it is not too late in the day."),
+        "AB1031" => ("Old password does not match", "Angel One did not accept the old password.", "Type it again."),
+        "AB2000" => ("Angel One gave no reason", "It refused without saying why.", "Check the Orders page, then try again."),
+        "AB2002" => ("Bracket orders are blocked", "Angel One does not allow bracket (ROBO) orders.", "Place a normal order and a separate stop loss."),
+        "AB4008" => ("Order tag too long", "The tag must be shorter than 20 characters.", "Shorten the tag."),
+        "AB4018" => ("Contract code missing", "The instrument has no token.", "Pick the instrument from the search list."),
+        "AB9000" => ("Angel One's GTT service had a problem", "Something went wrong on their side.", "Look at the GTT page before trying again, so you do not make the rule twice."),
+        "AB9001" => ("GTT not accepted", "One of the values in the rule is not valid.", "Check the quantity, prices and trigger prices."),
+        "AB9002" => ("GTT request not allowed", "Angel One does not accept this kind of request.", "This is a fault in Executor. Please report it."),
+        "AB9003" => ("GTT: client code not accepted", "Angel One did not accept your client code for GTT.", "Log in again."),
+        "AB9004" | "AB9017" | "AB9018" => ("GTT list could not be read", "Angel One did not accept the way the list was asked for.", "Press Refresh. If it repeats, please report it."),
+        "AB9005" => ("GTT: login not accepted", "Angel One did not accept your login for GTT.", "Log in again."),
+        "AB9006" => ("GTT: wrong quantity", "Angel One did not accept the quantity.", "For futures and options use whole lots."),
+        "AB9007" => ("GTT: wrong disclosed quantity", "Angel One did not accept the disclosed quantity.", "Leave it empty."),
+        "AB9008" => ("GTT: wrong price", "Angel One did not accept a price in the rule.", "Use a price above zero, in steps of 0.05."),
+        "AB9009" => ("GTT: wrong trigger price", "Angel One did not accept a trigger price.", "Check which side of the current price each trigger is on."),
+        "AB9010" => ("GTT is not allowed on this exchange", "Angel One refused the exchange. Its API documents promise GTT only for shares on NSE and BSE.", "For futures and options, use a stop loss order here, or set the GTT in the Angel One app."),
+        "AB9011" | "AB9012" => ("GTT: instrument not accepted", "Angel One did not accept this contract for GTT.", "Pick the instrument again from the search list."),
+        "AB9013" => ("GTT rule not found", "Angel One has no rule with that number.", "Press Refresh. It may already have fired or been cancelled."),
+        "AB9014" => ("GTT: wrong Buy or Sell", "Angel One did not accept the side.", "Choose Buy or Sell again."),
+        "AB9015" => ("GTT is not allowed for this product", "Angel One refused the product. Its API documents promise GTT only for Delivery and Margin.", "For futures and options, use a stop loss order here, or set the GTT in the Angel One app."),
+        "AB9016" => ("GTT: wrong time period", "Angel One did not accept how long the rule should last.", "Try again without changing it."),
+        _ => return None,
+    })
+}
+
+/// Reasons recognised from the words of a rejection, as written by Angel One or the exchange.
+fn by_words(low: &str) -> Option<Plain> {
+    let has = |words: &[&str]| words.iter().any(|w| low.contains(w));
+    Some(if has(&["registered ip", "static ip", "whitelist"]) {
+        ("This internet address is not allowed", "Orders are accepted only from the static IP registered on your app key.", "Check that the bottom bar shows your registered IP. Change IPs only in the SmartAPI portal, My Apps.")
+    } else if has(&[
+        "invalid app",
+        "app not found",
+        "invalid api key",
+        "invalid apikey",
+    ]) {
+        ("The API key was not accepted", "Angel One does not accept this app key from where the request came.", "Use the key of your Trading app. If you use a proxy, put ANGEL_PROXY_ALL=1 in .env, restart Executor and log in again.")
+    } else if has(&["access rate", "rate limit", "too many request"]) {
+        (
+            "Too many requests too quickly",
+            "Angel One's per second limit was crossed.",
+            "Wait a few seconds, then check the Orders page before sending again.",
+        )
+    } else if has(&["order not found", "orderid not found", "order id not found"]) {
+        (
+            "Order not found",
+            "Angel One has no open order with that number.",
+            "Refresh the Orders page. It has probably already been completed or cancelled.",
+        )
+    } else if has(&[
+        "insufficient",
+        "margin shortfall",
+        "margin exceed",
+        "rms:margin",
+        "available funds",
+    ]) {
+        (
+            "Not enough money",
+            "Your account does not have enough margin for this order.",
+            "Lower the quantity or add funds. The Account page shows what is free.",
+        )
+    } else if has(&["adapter is logged off", "adapter is down"]) {
+        ("Angel One's link to the exchange is down", "The order could not be passed to the exchange.", "Wait a minute and check the Orders page. Use the Angel One app or call them if it continues.")
+    } else if has(&["tpin", "edis", "ddpi", "cdsl"]) {
+        (
+            "Selling these shares needs your permission",
+            "Shares in your demat account must be authorised before they can be sold.",
+            "Authorise them with TPIN in the Angel One app, then try again.",
+        )
+    } else if has(&["scripconsent", "surveillance"]) {
+        (
+            "This share is under watch",
+            "The exchange has put it under surveillance, so your consent is needed.",
+            "Place it from the Angel One app, which asks for the consent.",
+        )
+    } else if has(&["ban period", "banned", "f&o ban"]) {
+        (
+            "This stock is in the F&O ban",
+            "Only orders that reduce an existing position are allowed.",
+            "Close or reduce only. Do not open new quantity.",
+        )
+    } else if has(&["freeze"]) {
+        (
+            "Too large for one order",
+            "The quantity is above the exchange limit for a single order.",
+            "Place it from the Trade page, which splits large orders by itself.",
+        )
+    } else if has(&["multiple of", "lot size", "board lot"]) {
+        (
+            "Quantity is not a whole number of lots",
+            "Futures and options trade only in full lots.",
+            "The quantity here is units: lots times lot size.",
+        )
+    } else if has(&["tick size", "tick price", "multiple of tick"]) {
+        (
+            "Price step is wrong",
+            "The price is not in the exchange's price steps.",
+            "Use a price in steps of 0.05.",
+        )
+    } else if has(&[
+        "circuit",
+        "price band",
+        "execution range",
+        "operating range",
+        "price range",
+        "out of range",
+        "lpp",
+    ]) {
+        (
+            "Price is too far from the market",
+            "The price is outside the range the exchange accepts right now.",
+            "Use a price nearer the current price.",
+        )
+    } else if has(&["trigger price"]) {
+        (
+            "Trigger price is not valid",
+            "The trigger is on the wrong side of the price or of the limit.",
+            "A sell stop loss triggers below the current price, a buy stop loss above it.",
+        )
+    } else if has(&["closing auction"]) {
+        (
+            "Not allowed during the closing auction",
+            "Between 3:30 and 3:40 pm some orders for shares are refused.",
+            "Try a limit order after 3:31 pm. Stop loss orders are not allowed then.",
+        )
+    } else if has(&["market is closed", "market closed", "markets are closed"]) {
+        ("Market is closed", "The exchange is not taking orders now.", "Futures and options trade until 3:45 pm. Index contracts expiring today stop at 3:30 pm.")
+    } else if has(&["contract"]) && has(&["expired"]) {
+        (
+            "This contract has expired",
+            "It can no longer be traded.",
+            "Pick a later expiry from the search list.",
+        )
+    } else if has(&["square off", "squareoff", "square-off"]) {
+        (
+            "Intraday time is over",
+            "New intraday orders are not taken this late in the day.",
+            "Use Carry forward, or wait for the next trading day.",
+        )
+    } else if has(&["segment"]) && has(&["not active", "inactive", "not activated", "not enabled"])
+    {
+        (
+            "This segment is not switched on",
+            "Your account cannot trade this segment yet.",
+            "Activate it in the Angel One app.",
+        )
+    } else if has(&["market order"]) && has(&["not allowed", "blocked", "disabled"]) {
+        (
+            "Market orders are not allowed here",
+            "This contract takes limit orders only.",
+            "Place a limit order near the current price.",
+        )
+    } else if has(&["totp", "otp"]) {
+        (
+            "TOTP code not accepted",
+            "The 6 digit code is wrong or has just expired.",
+            "Type the current code from the authenticator app. It changes every 30 seconds.",
+        )
+    } else if has(&["invalid"]) && has(&["pin", "password", "login"]) {
+        (
+            "Wrong client code or PIN",
+            "Angel One did not accept the client code or PIN.",
+            "Check both. Too many wrong tries can lock the account.",
+        )
+    } else {
+        return None;
+    })
 }
 
 impl IntoResponse for AppError {
@@ -223,5 +399,51 @@ impl IntoResponse for AppError {
             })),
         )
             .into_response()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn errors_seen_on_a_real_account_are_explained() {
+        let e = AppError::from_broker("AG7002", "95.1.2.3 is not a registered IP");
+        assert_eq!(e.title, "This internet address is not allowed");
+        assert_eq!(
+            AppError::from_broker("", "Invalid App").title,
+            "The API key was not accepted"
+        );
+        assert_eq!(
+            AppError::from_broker("AB3001", "OrderId not found").title,
+            "Order not found"
+        );
+        assert_eq!(
+            AppError::from_broker("AB1007", "Order not found").title,
+            "Order not found"
+        );
+    }
+
+    #[test]
+    fn the_words_of_a_rejection_beat_a_vague_code() {
+        let e = AppError::from_broker("AB1007", "RMS:Margin Exceeds, insufficient funds");
+        assert_eq!(e.title, "Not enough money");
+        assert_eq!(
+            AppError::from_broker("AB1007", "AMX Error").title,
+            "Angel One could not process this"
+        );
+    }
+
+    #[test]
+    fn an_unknown_reason_is_shown_in_angel_ones_words() {
+        let e = AppError::from_broker("ZZ1", "Something new");
+        assert_eq!(e.title, UNKNOWN);
+        assert!(e.message.contains("Something new"));
+    }
+
+    #[test]
+    fn only_unclear_outcomes_may_have_gone() {
+        assert!(AppError::from_broker("AB2001", "Internal Error").may_have_gone());
+        assert!(!AppError::from_broker("AB1012", "Invalid Product Type").may_have_gone());
     }
 }

@@ -35,14 +35,21 @@ pub struct Report {
     pub issues: Vec<Value>,
     /// units of correct-side stop loss per instrument key (exchange|token)
     pub coverage: HashMap<String, f64>,
+    /// the part of `coverage` that is OCO orders set in the Angel One app
+    pub oco: HashMap<String, f64>,
 }
 
 pub fn key(exchange: &str, token: &str) -> String {
     format!("{exchange}|{token}")
 }
 
+fn is_oco(o: &Value) -> bool {
+    s(o, "ordertype").starts_with("OCO")
+}
+
+/// An OCO order carries a stop loss leg, so it counts as one.
 fn is_sl(o: &Value) -> bool {
-    s(o, "ordertype").starts_with("STOPLOSS")
+    s(o, "ordertype").starts_with("STOPLOSS") || is_oco(o)
 }
 
 /// Units still waiting at the exchange.
@@ -53,6 +60,7 @@ fn waiting(o: &Value) -> f64 {
 pub fn check(positions: &[Value], orders: &[Value]) -> Report {
     let mut issues = vec![];
     let mut coverage = HashMap::new();
+    let mut oco = HashMap::new();
     let open_sl: Vec<&Value> = orders
         .iter()
         .filter(|o| b(o, "_open") && is_sl(o))
@@ -76,6 +84,10 @@ pub fn check(positions: &[Value], orders: &[Value]) -> Report {
             mine.iter().partition(|o| s(o, "transactiontype") == need);
         let covered: f64 = right.iter().map(|o| waiting(o)).sum();
         coverage.insert(k.clone(), covered);
+        oco.insert(
+            k.clone(),
+            right.iter().filter(|o| is_oco(o)).map(|o| waiting(o)).sum(),
+        );
         let size = net.abs();
 
         if !wrong.is_empty() {
@@ -122,6 +134,17 @@ pub fn check(positions: &[Value], orders: &[Value]) -> Report {
                     ),
                 ));
             }
+        }
+        if orders
+            .iter()
+            .any(|o| s(o, "_status") == "oco old" && key(&s(o, "exchange"), &s(o, "_token")) == k)
+        {
+            issues.push(issue(
+                "warn",
+                &sym,
+                "An older OCO is not counted",
+                "A newer OCO already covers this position. If the older one still shows in the Angel One app, cancel it there.".into(),
+            ));
         }
         if right.len() > 1 {
             issues.push(issue(
@@ -200,7 +223,11 @@ pub fn check(positions: &[Value], orders: &[Value]) -> Report {
         _ => 2,
     };
     issues.sort_by_key(rank);
-    Report { issues, coverage }
+    Report {
+        issues,
+        coverage,
+        oco,
+    }
 }
 
 #[cfg(test)]
@@ -230,6 +257,18 @@ mod tests {
             titles(&check(&[pos(65.0, 120.0)], &[])),
             vec!["No stop loss"]
         );
+    }
+    #[test]
+    fn an_oco_counts_as_stop_loss_cover() {
+        let mut o = sl("BUY", 65.0, 0.0);
+        o["ordertype"] = json!("OCO_LIMIT");
+        let r = check(&[pos(-65.0, 120.0)], &[o.clone()]);
+        assert!(r.issues.is_empty(), "{:?}", titles(&r));
+        assert_eq!(r.coverage["NFO|1"], 65.0);
+        assert_eq!(r.oco["NFO|1"], 65.0);
+        // a second stop loss on top of the OCO is too much cover
+        let t = titles(&check(&[pos(-65.0, 120.0)], &[o, sl("BUY", 65.0, 140.0)]));
+        assert!(t.contains(&"Stop loss is bigger than the position".to_string()));
     }
     #[test]
     fn partial_cover() {

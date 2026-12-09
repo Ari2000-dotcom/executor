@@ -2,6 +2,8 @@
 //! Request and response shapes follow https://smartapi.angelone.in/docs
 
 use crate::errors::AppError;
+use crate::gtt;
+use crate::proxy::{self, Proxy};
 use crate::totp;
 use reqwest::Method;
 use serde_json::{json, Value};
@@ -107,6 +109,8 @@ pub struct Gates {
 pub struct Angel {
     http: reqwest::Client,
     base: String,
+    /// when set, order calls go through it and nowhere else
+    pub proxy: Option<Proxy>,
     pub local_ip: String,
     pub public_ip: RwLock<String>,
     mac: String,
@@ -174,6 +178,7 @@ impl Angel {
                 .build()
                 .expect("http client"),
             base,
+            proxy: Proxy::from_env(),
             local_ip,
             public_ip: RwLock::new(
                 std::env::var("ANGEL_PUBLIC_IP")
@@ -222,6 +227,29 @@ impl Angel {
         }
     }
 
+    /// Which address orders go out from, when a proxy is set. Raises a warning on screen when it stops working.
+    pub async fn check_proxy(&self) {
+        let Some(p) = &self.proxy else {
+            return;
+        };
+        let before = p.seen.read().await.clone();
+        let now = p.check().await;
+        if now.problem.is_empty() {
+            if !before.checked || before.ip != now.ip || !before.problem.is_empty() {
+                self.emit(
+                    "log",
+                    json!({"level":"ok","text": format!("Order proxy is working. Orders go out from {}.", now.ip)}),
+                );
+            }
+        } else if now.problem != before.problem {
+            self.emit(
+                "notice",
+                json!({"good": false, "title": "Order proxy problem", "message": now.problem,
+                       "hint": "Orders may fail. Use the Angel One app until this is fixed."}),
+            );
+        }
+    }
+
     pub async fn session_info(&self) -> Option<Session> {
         self.session.read().await.clone()
     }
@@ -246,15 +274,32 @@ impl Angel {
         bearer: Option<&str>,
         api_key: &str,
     ) -> Result<Value, AppError> {
-        let public = self.public_ip.read().await.clone();
+        let proxy = self
+            .proxy
+            .as_ref()
+            .filter(|p| p.all || proxy::needs_static_ip(path));
+        let (client, base, public) = match proxy {
+            Some(p) => {
+                let client = p.client.as_ref().map_err(|m| {
+                    AppError::new(
+                        500,
+                        "PROXY_SETUP",
+                        "The proxy settings are wrong",
+                        m.clone(),
+                        "Nothing was sent. Fix the ANGEL_PROXY lines in .env and restart Executor.",
+                    )
+                })?;
+                (client, &p.base, p.public_ip().await)
+            }
+            None => (&self.http, &self.base, self.public_ip.read().await.clone()),
+        };
         let public = if public.is_empty() {
             self.local_ip.clone()
         } else {
             public
         };
-        let mut rb = self
-            .http
-            .request(method, format!("{}{}", self.base, path))
+        let mut rb = client
+            .request(method, format!("{base}{path}"))
             .header("Content-Type", "application/json")
             .header("Accept", "application/json")
             .header("X-UserType", "USER")
@@ -269,7 +314,19 @@ impl Angel {
         if let Some(b) = body {
             rb = rb.json(b);
         }
-        let resp = rb.send().await.map_err(|e| AppError::network(&e))?;
+        let resp = rb.send().await.map_err(|e| {
+            if proxy.is_some() && e.is_connect() {
+                AppError::new(
+                    503,
+                    "PROXY",
+                    "Not sent: the proxy failed",
+                    proxy::why(&e),
+                    "The order did not leave this computer. Use the Angel One app if you need to act now.",
+                )
+            } else {
+                AppError::network(&e)
+            }
+        })?;
         let http = resp.status().as_u16();
         let text = resp.text().await.map_err(|e| AppError::network(&e))?;
         let v: Value = match serde_json::from_str(&text) {
@@ -592,7 +649,67 @@ impl Angel {
         })
     }
 
-    #[allow(dead_code)]
+    /// GTT rules that can still fire. Angel One gives them ten at a time.
+    pub async fn gtt_rules(&self) -> Result<Value, AppError> {
+        let mut all = vec![];
+        for page in 1..=10 {
+            self.gates.quote.wait().await;
+            let d = self
+                .secure(
+                    Method::POST,
+                    "/rest/secure/angelbroking/gtt/v1/ruleList",
+                    Some(json!({"status": gtt::LIVE, "page": page, "count": 10})),
+                )
+                .await?["data"]
+                .clone();
+            let rows = gtt::rows(&d);
+            let last = rows.len() < 10;
+            all.extend(rows);
+            if last {
+                break;
+            }
+        }
+        Ok(Value::Array(all))
+    }
+
+    pub async fn gtt_details(&self, id: &str) -> Result<Value, AppError> {
+        self.gates.quote.wait().await;
+        Ok(self
+            .secure(
+                Method::POST,
+                "/rest/secure/angelbroking/gtt/v1/ruleDetails",
+                Some(json!({"id": id})),
+            )
+            .await?["data"]
+            .clone())
+    }
+
+    /// Create, change or cancel a GTT rule. `what` is createRule, modifyRule or cancelRule.
+    pub async fn gtt_write(&self, what: &str, body: Value) -> Result<Value, AppError> {
+        self.gates.orders.wait().await;
+        Ok(self
+            .secure(
+                Method::POST,
+                &format!("/rest/secure/angelbroking/gtt/v1/{what}"),
+                Some(body),
+            )
+            .await?["data"]
+            .clone())
+    }
+
+    /// Moves a position to another product, for example Intraday to Carry forward.
+    pub async fn convert_position(&self, body: Value) -> Result<Value, AppError> {
+        self.gates.orders.wait().await;
+        Ok(self
+            .secure(
+                Method::POST,
+                "/rest/secure/angelbroking/order/v1/convertPosition",
+                Some(body),
+            )
+            .await?["data"]
+            .clone())
+    }
+
     pub async fn order_detail(&self, unique_id: &str) -> Result<Value, AppError> {
         if unique_id.is_empty()
             || !unique_id

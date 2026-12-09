@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { api, asError, expiryShort, inr, niceName, num, PRODUCT, type ApiError, type Order, type Position } from "../api";
+import { api, asError, expiryShort, inr, niceName, num, ocoLeft, PRODUCT, type ApiError, type Order, type Position } from "../api";
 import { useApp } from "../store";
 import { useLtp } from "../ticks";
 import { loadSl, saveSl, slPlan } from "../slmath";
@@ -63,7 +63,7 @@ export default function FillDialog({ order, positions, onClose }: { order: Order
     if (slError) throw asError(slError);
     if (qtyError) throw asError(qtyError);
     if (mode === "pct") saveSl({ pct, gap }); else saveSl({ gap: gap || prefs.gap });
-    const d = await api.stoploss({ key, trigger: trigger.toFixed(2), price: lim.toFixed(2), qty: slQty });
+    const d = await api.stoploss({ key, trigger: trigger.toFixed(2), price: lim.toFixed(2), qty: slQty, allow_extra: typeof err === "object" && err?.code === "SL_EXISTS" });
     if (d.error) fail({ ...d.error, title: `Only part of the stop loss went out. ${d.unsent} units are NOT protected`, message: `${d.error.title}. ${d.error.message}` });
     else done("Stop loss placed", `${niceName(order)}: ${slQty} units. Trigger ${inr(trigger)}, limit ${inr(lim)}${d.orders.length > 1 ? `, sent as ${d.orders.length} orders` : ""}.`);
   });
@@ -73,9 +73,12 @@ export default function FillDialog({ order, positions, onClose }: { order: Order
     if (!r) throw asError("That position is not open any more.");
     if (!r.ok) { if (r.error) throw r.error; throw asError("The exit was refused."); }
     done(units < held ? "Partial exit sent" : "Exit sent", `${niceName(order)}: ${units} units closed at market.${r.trimmed ? " The stop loss was reduced to match." : ""}`);
+    if (r.oco_left) fail(ocoLeft(r.oco_left));
   });
 
   const closed = maxQty <= 0;
+  // the server said a stop loss is already there: pressing again places it on purpose
+  const anyway = typeof err === "object" && err?.code === "SL_EXISTS";
   return (
     <Modal title={niceName(order)} onClose={onClose} width={540}>
       <div className="mb-4 text-[13px] text-ink2">
@@ -86,6 +89,9 @@ export default function FillDialog({ order, positions, onClose }: { order: Order
           <span>Price now: <span className="num text-text">{live ? inr(live) : "-"}</span></span>
         </div>
       </div>
+      {(pos?.oco_qty ?? 0) > 0 && <p className="mb-3 rounded-[8px] bg-warn px-3 py-2 text-[13px] text-warn-ink">
+        An OCO order set in Angel One covers {pos?.oco_qty} units. Executor cannot change or cancel it: after an exit, cancel or resize it there. A second stop loss can fill as well as the OCO.
+      </p>}
       {closed ? <p className="rounded-[8px] bg-warn px-3 py-2 text-[13px] text-warn-ink">This position is already closed, so there is nothing to protect or exit.</p> : (
         <>
           <Seg value={tab} onChange={(t) => { setTab(t); setErr(null); }} items={[{ id: "sl", label: "Set stop loss" }, { id: "exit", label: "Exit" }, { id: "partial", label: "Partial exit" }]} />
@@ -113,7 +119,7 @@ export default function FillDialog({ order, positions, onClose }: { order: Order
               {(slError && (mode === "exact" || gap)) ? <p className="text-xs text-down">{slError}</p> : qtyError ? <p className="text-xs text-down">{qtyError}</p> : null}
               <ErrorBox error={err} />
               <div className="flex justify-end gap-2"><button className="btn-ghost" onClick={onClose}>Cancel</button>
-                <button className="btn-primary" disabled={busy || !!slError || !!qtyError} onClick={placeSl}>Place stop loss</button></div>
+                <button className="btn-primary" disabled={busy || !!slError || !!qtyError} onClick={placeSl}>{anyway ? "Place anyway" : "Place stop loss"}</button></div>
             </div>
           )}
 
