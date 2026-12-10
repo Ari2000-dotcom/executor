@@ -2,12 +2,26 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, asError, getAccount, inr, KIND, num, PRODUCT, productPairs, type ApiError, type Instr, type PlaceResult } from "../api";
 import { useApp } from "../store";
-import { useAccounts } from "../hooks";
+import { useShown } from "../screen";
+import { ContractName } from "../components/NoteDetail";
+import { contractOf } from "../contract";
+import { want } from "../watch";
+import PriceAlerts from "../components/PriceAlerts";
+import TradeSide from "../components/TradeSide";
+import PremiumCalc from "../components/PremiumCalc";
+import DaysLeft from "../components/DaysLeft";
+import RiskSizer from "../components/RiskSizer";
+import Basket from "../components/Basket";
+import Watchlist from "../components/Watchlist";
+import { blocked } from "../guards";
+import { MOST_LEGS, addLeg, useBasket } from "../basket";
+import { optionOf } from "../premium";
+import { useAccounts, useFunds } from "../hooks";
 import { useLtp } from "../ticks";
 import { loadSl, saveSl, slPlan } from "../slmath";
 import { ConfirmDialog } from "../components/Dialogs";
 import { Badge, ErrorBox, NumBox, Seg } from "../components/ui";
-import { Search } from "lucide-react";
+import { Search, PanelRightOpen, X } from "lucide-react";
 
 type Draft = { side: 0 | 1; product: number; otype: number; lots: string; price: string; trig: string; validity: number; tag: string };
 // Market, Limit and Stop loss limit. There is no stop loss market order anywhere in this app.
@@ -19,6 +33,8 @@ function useDebounced<T>(v: T, ms: number) {
   useEffect(() => { const t = setTimeout(() => setD(v), ms); return () => clearTimeout(t); }, [v, ms]);
   return d;
 }
+
+const Readable = ({ symbol }: { symbol: string }) => { const c = contractOf(symbol); return c ? <ContractName c={c} code={symbol} /> : <>{symbol}</>; };
 
 export default function TradePage({ onLogin }: { onLogin: () => void }) {
   const { loggedIn, session, log, good, fail, refresh } = useApp();
@@ -47,6 +63,8 @@ export default function TradePage({ onLogin }: { onLogin: () => void }) {
   const active = getAccount();
   const [picked, setPicked] = useState<string[]>(() => { try { return JSON.parse(localStorage.getItem("ex-picked") ?? "[]"); } catch { return []; } });
   const [lotsBy, setLotsBy] = useState<Record<string, string>>({});
+  // the contracts picked lately, one click away
+  const [recent, setRecent] = useState<Instr[]>(() => { try { const r = JSON.parse(localStorage.getItem("ex-recent") ?? "[]"); return Array.isArray(r) ? r : []; } catch { return []; } });
   const set = (p: Partial<Draft>) => { setD((x) => ({ ...x, ...p })); setFormErr(null); setMargin(""); };
 
   const dq = useDebounced(q.trim(), 160);
@@ -59,15 +77,26 @@ export default function TradePage({ onLogin }: { onLogin: () => void }) {
   }, []);
 
   // live price from the market data feed; the plain request is only a fallback until the first tick arrives
-  useEffect(() => { if (loggedIn && sel) api.watch([{ exchange: sel.exchange, token: sel.token }]).catch(() => {}); }, [loggedIn, sel]);
+  useEffect(() => { want("ticket", sel ? [{ exchange: sel.exchange, token: sel.token }] : []); }, [sel]);
   const tick = useLtp(sel?.exchange, sel?.token);
-  const ltpQ = useQuery({ queryKey: ["ltp", sel?.token], queryFn: () => api.ltp(sel!), enabled: loggedIn && !!sel && !tick, refetchInterval: 3000, retry: false });
+  const ltpQ = useQuery({ queryKey: ["ltp", sel?.token], queryFn: () => api.ltp(sel!), subscribed: useShown(), enabled: loggedIn && !!sel && !tick, refetchInterval: 3000, retry: false });
   const ltp = tick ?? num(ltpQ.data?.ltp);
 
   const pick = (i: Instr) => {
     setSel(i); setQ(""); setOpen(false); setD((x) => ({ ...x, product: 0 })); setMargin(""); setFormErr(null);
     localStorage.setItem("ex-sel", JSON.stringify(i));
+    const next = [i, ...recent.filter((r) => r.token !== i.token || r.exchange !== i.exchange)].slice(0, 6);
+    setRecent(next); localStorage.setItem("ex-recent", JSON.stringify(next));
   };
+
+  /** done with this contract: an empty ticket again */
+  const clear = () => {
+    setSel(null); localStorage.removeItem("ex-sel"); setQ(""); setMargin(""); setFormErr(null); setSlOn(false); setSlPrice("");
+    setD((x) => ({ ...x, lots: "1", price: "", trig: "", tag: "" }));
+  };
+  // the panels beside the ticket can be put away
+  const [side, setSide] = useState(() => localStorage.getItem("ex-trade-side") !== "off");
+  const showSide = (on: boolean) => { setSide(on); localStorage.setItem("ex-trade-side", on ? "on" : "off"); };
 
   const lots = num(d.lots);
   const lotsOk = lots >= 1 && Number.isInteger(lots);
@@ -103,6 +132,27 @@ export default function TradePage({ onLogin }: { onLogin: () => void }) {
 
   // ---- stop loss limit: trigger from % or price, limit = trigger +/- the gap you set
   const plan = slPlan({ entryIsBuy: buy, ref: refPrice, mode: slMode, pct: slPct, price: slPrice, gap: slGap, tick: sel?.tick ?? 0.05 });
+  // what the stop loss would cost if it fills at its limit price, over every account the order goes to
+  const sendUnits = multi ? targets.reduce((s, id) => s + unitsFor(id), 0) : units;
+  const atRisk = slOn && !plan.error && refPrice && sendUnits ? Math.max(0, buy ? refPrice - plan.limit : plan.limit - refPrice) * sendUnits : 0;
+  // buying an option costs its whole premium, so it can be checked against free cash before the broker refuses it
+  const cash = useFunds().data?.cash;
+  const short = !multi && buy && !!sel && /(CE|PE)$/.test(sel.symbol) && cash !== undefined && value > cash;
+  const option = sel ? optionOf(sel.symbol, sel.strike) : null;
+  const basket = useBasket();
+  /** the order on the ticket goes into the basket instead of out to the exchange */
+  const toBasket = async () => {
+    if (!order || !sel || !units) return;
+    const stop = blocked(lots);
+    if (stop) return setFormErr({ code: "GUARD", title: "Blocked by your own limit", message: stop, hint: "", broker: "" });
+    if (slOn && plan.error) return setFormErr({ code: "INPUT", title: "Check the stop loss", message: plan.error, hint: "", broker: "" });
+    const full = slOn && !plan.error ? { ...order, sl: { trigger: plan.trigger.toFixed(2), price: plan.limit.toFixed(2) } } : order;
+    try {
+      await api.check(order);
+      addLeg({ symbol: sel.symbol, side: buy ? "BUY" : "SELL", qty: units, lot: sel.lot, strike: sel.strike, exchange: sel.exchange, token: sel.token, price: needsPrice ? num(d.price) : 0, order: full });
+      showSide(true);
+    } catch (e) { setFormErr(asError(e)); }
+  };
   const slSpec = slOn && !plan.error ? { trigger: plan.trigger.toFixed(2), price: plan.limit.toFixed(2) } : null;
 
   // the button says exactly what will happen
@@ -125,6 +175,8 @@ export default function TradePage({ onLogin }: { onLogin: () => void }) {
       const bad = targets.filter((id) => !unitsFor(id));
       if (bad.length) return setFormErr({ code: "INPUT", title: "Check the lots", message: `Enter whole lots, 1 or more, for ${bad.map((id) => accts.find((a) => a.id === id)?.label ?? id).join(", ")}.`, hint: "", broker: "" });
     }
+    const stop = blocked(multi ? Math.max(...targets.map((id) => num(lotsFor(id)))) : lots);
+    if (stop) return setFormErr({ code: "GUARD", title: "Blocked by your own limit", message: stop, hint: "", broker: "" });
     const full = { ...(slSpec ? { ...order, sl: slSpec } : order), ...(multi ? { _accounts: targets } : {}) };
     setPending(full);
     api.check(order).catch((e) => { setPending(null); setFormErr(asError(e)); });
@@ -190,7 +242,8 @@ export default function TradePage({ onLogin }: { onLogin: () => void }) {
   };
 
   return (
-    <div className="page mx-auto w-full max-w-[460px] px-3 py-4">
+    <div className={`page trade-grid ${side ? "" : "alone"}`}>
+      <div className="min-w-0">
       {/* ---------- search */}
       <div className="relative mb-2" ref={box}>
         <label className="flex h-[32px] items-center gap-2 rounded-md border border-line-strong bg-field px-2.5 focus-within:border-focus">
@@ -207,12 +260,21 @@ export default function TradePage({ onLogin }: { onLogin: () => void }) {
                 <button key={i.exchange + i.token} onMouseEnter={() => setCursor(n)} onClick={() => pick(i)}
                   className={`flex w-full items-center gap-3 border-b border-line px-3 py-1.5 text-left ${n === cursor ? "bg-active" : ""}`}>
                   <span className="min-w-0 flex-1">
-                    <span className="num block truncate font-medium text-bright">{i.symbol}</span>
+                    <span className="num block truncate font-medium text-bright"><Readable symbol={i.symbol} /></span>
                     <span className="block truncate text-[11px] text-muted">{i.name}{i.expiry ? `  expiry ${i.expiry}  lot ${i.lot}` : ""}</span>
                   </span>
                   <Badge tone="muted">{i.exchange}</Badge>
                 </button>
               ))}
+          </div>
+        )}
+        {recent.length > 0 && (
+          <div className="recents" aria-label="Recent instruments">
+            {recent.map((r) => (
+              <button key={r.exchange + r.token} type="button" aria-pressed={sel?.token === r.token && sel.exchange === r.exchange} onClick={() => pick(r)}>
+                <Readable symbol={r.symbol} />
+              </button>
+            ))}
           </div>
         )}
         {session?.scripNote && <div className="mt-1 text-[11px] text-muted">{session.scripNote}</div>}
@@ -223,7 +285,7 @@ export default function TradePage({ onLogin }: { onLogin: () => void }) {
         <header className={`flex min-h-[48px] items-center gap-3 px-3 py-2 text-on-fill ${buy ? "bg-buy-fill" : "bg-sell-fill"}`}>
           <div className="min-w-0 flex-1">
             <div className="truncate text-[14px] font-semibold leading-tight">{sel ? contract : "No instrument chosen"}</div>
-            <div className="mt-0.5 truncate text-[11px] leading-tight opacity-80">{sel ? `${sel.exchange}${sel.expiry ? ` · ${sel.expiry}` : ""} · lot ${sel.lot}` : "Search above to start"}</div>
+            <div className="mt-0.5 truncate text-[11px] leading-tight opacity-80">{sel ? `${sel.exchange}${sel.expiry ? ` · ${sel.expiry}` : ""} · lot ${sel.lot}` : "Search above to start"}{sel && <DaysLeft expiry={sel.expiry} />}</div>
           </div>
           {sel && <div className="num text-[16px] font-semibold">{ltp ? inr(ltp) : loggedIn ? "..." : "-"}</div>}
           <div className="flex overflow-hidden rounded-md bg-black/25 p-0.5" role="group" aria-label="Side">
@@ -232,6 +294,7 @@ export default function TradePage({ onLogin }: { onLogin: () => void }) {
                 className={`h-[22px] w-[40px] rounded-sm text-[12px] font-semibold ${d.side === i ? "bg-on-fill text-black" : "text-on-fill opacity-75 hover:opacity-100"}`}>{x}</button>
             ))}
           </div>
+          {sel && <button type="button" className="ticket-close" aria-label="Close this contract" title="Close this contract" onClick={clear}><X size={15} aria-hidden /></button>}
         </header>
 
         <div className="space-y-3 p-3">
@@ -245,6 +308,9 @@ export default function TradePage({ onLogin }: { onLogin: () => void }) {
           <div className="grid grid-cols-3 items-start gap-2">
             <div><span className="label">Lots</span>
               <NumBox label="Lots" value={d.lots} onChange={(v) => set({ lots: v })} step={1} min={1} />
+              <div className="quick-lots" role="group" aria-label="Quick lots">
+                {[1, 2, 5, 10].map((n) => <button key={n} type="button" aria-pressed={d.lots === String(n)} title={sel ? `${n} lot${n > 1 ? "s" : ""} = ${n * sel.lot} qty` : undefined} onClick={() => set({ lots: String(n) })}>{n}</button>)}
+              </div>
               {sel && <span className="num mt-1 block text-[11px] text-muted">{lotsOk ? `= ${units} qty` : `1 lot = ${sel.lot}`}</span>}</div>
             <div className={needsPrice ? "" : "opacity-45"}><span className="label">{d.otype === 2 ? "Limit price" : "Price"}</span>
               {needsPrice
@@ -311,16 +377,30 @@ export default function TradePage({ onLogin }: { onLogin: () => void }) {
           )}
 
           {pieces.length > 1 && <p className="num text-[12px] text-warn-ink" title={`Exchange limit ${max} per order`}>Goes as {pieces.length} orders: {pieces.join(" + ")}</p>}
+          {option && refPrice > 0 && sendUnits > 0 && (
+            <PremiumCalc under={contractOf(sel!.symbol)?.under ?? sel!.name} option={option} price={refPrice} units={sendUnits} lots={lots} lot={sel!.lot} accounts={multi ? targets.length : 1} selling={!buy} live={!(needsPrice && num(d.price))} />
+          )}
+          {slOn && !plan.error && sel && refPrice > 0 && (buy ? refPrice - plan.limit : plan.limit - refPrice) > 0 && (
+            <RiskSizer perLot={(buy ? refPrice - plan.limit : plan.limit - refPrice) * sel.lot} lots={lots} accounts={multi ? targets.length : 1}
+              onUse={(n) => { set({ lots: String(n) }); setLotsBy({}); }} />
+          )}
+          {atRisk > 0 && (
+            <p className="ticket-risk" title="From the entry price to the stop loss limit price. A fast market can fill worse than the limit, or not at all.">
+              Loss if the stop fills at its limit <b className="num money text-down">Rs {inr(atRisk)}</b>
+            </p>
+          )}
+          {short && <p className="ticket-risk text-warn-ink">Costs more than your free cash of <b className="num money">Rs {inr(cash!)}</b></p>}
           <ErrorBox error={formErr} />
         </div>
 
         <footer className="flex min-h-[48px] items-center gap-3 border-t border-line bg-raised px-3 py-2">
-          <div className="num min-w-0 flex-1 text-[12px] leading-snug text-muted">
+          <div className="num min-w-0 flex-1 text-[12px] leading-snug text-muted money-line">
             <div>{d.otype === 0 ? "Approx." : "Value"} <b className="text-bright">{value ? "Rs " + inr(value) : "-"}</b></div>
             <div className="flex items-center gap-1.5">Margin <b className="text-bright">{margin || "-"}</b>
               <button className="link disabled:opacity-40" disabled={!loggedIn || !sel} onClick={checkMargin}>Check</button></div>
-            <div className="text-[11px]">You review it before it is sent.</div>
           </div>
+          <button type="button" className="btn-ghost" disabled={!sel || !units || multi || basket.length >= MOST_LEGS}
+            title={multi ? "A basket goes to the account on screen only: tick just that one under Send to" : basket.length >= MOST_LEGS ? `A basket holds ${MOST_LEGS} orders` : "Add this order to the basket, to send several together"} onClick={toBasket}>Add to basket</button>
           {!loggedIn && !multi ? (
             <button className="btn-primary !h-[32px] !px-4" onClick={onLogin}>Log in to trade</button>
           ) : (
@@ -331,6 +411,18 @@ export default function TradePage({ onLogin }: { onLogin: () => void }) {
           )}
         </footer>
       </section>
+      </div>
+      {side ? (
+        <aside className="trade-side" aria-label="This contract">
+          <button type="button" className="side-toggle" onClick={() => showSide(false)}><X size={13} aria-hidden />Close details</button>
+          <Basket />
+        <TradeSide sel={sel} onPick={pick} />
+        <Watchlist sel={sel} onPick={pick} />
+          <PriceAlerts sel={sel} ltp={ltp} />
+        </aside>
+      ) : (
+        <button type="button" className="side-toggle justify-self-center" onClick={() => showSide(true)}><PanelRightOpen size={13} aria-hidden />Show details</button>
+      )}
 
       {pending && (
         <ConfirmDialog tone={pending.transactiontype === "BUY" ? "buy" : "sell"} title={`${pending.transactiontype === "BUY" ? "Buy" : "Sell"} ${pending.tradingsymbol}`} action={Array.isArray(pending._accounts) ? `Send to ${(pending._accounts as string[]).length} accounts` : `Send ${pieces.length > 1 ? pieces.length + " orders " : ""}to exchange`}

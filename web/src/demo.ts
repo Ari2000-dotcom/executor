@@ -78,7 +78,9 @@ if (location.search.includes("big") || location.search.includes("huge")) {
 const book: Book = { orders, positions, total: positions.reduce((s, p) => s + p.pnl, 0), issues, danger: 2, warn: 2 };
 
 const ok = <T,>(v: T) => Promise.resolve(v);
+let placed = 0;
 
+const index: [string, string, number][] = [["NSE", "99926000", 25818.4], ["NSE", "99926009", 57940.2], ["BSE", "99919000", 84012.7]];
 // fake live prices: every open position moves a little twice a second
 const last = new Map(positions.filter((p) => p.open).map((p) => [p, p.ltp]));
 const orderPx = new Map(orders.filter((o) => o._open).map((o) => [o, Math.max(5, +o.price || 90)]));
@@ -86,6 +88,7 @@ setInterval(() => {
   const batch: [string, string, number][] = [];
   orderPx.forEach((v, o) => { const n = Math.max(1, v + (rnd() - 0.5) * 1.4); orderPx.set(o, n); batch.push([o.exchange, o._token ?? o.symboltoken ?? "", +n.toFixed(2)]); });
   last.forEach((v, p) => { const n = Math.max(1, v + (rnd() - 0.48) * 1.2); last.set(p, n); batch.push([p.exchange, p.token, +n.toFixed(2)]); });
+  index.forEach((i) => { i[2] = +(i[2] + (rnd() - 0.5) * 6).toFixed(2); batch.push([i[0], i[1], i[2]]); });
   pushTicks(batch);
 }, 500);
 // the other demo accounts hold some of the same contracts in other sizes
@@ -153,6 +156,14 @@ export function demoCall(path: string, body?: unknown, account = "main"): Promis
       const s = sym(u, e, k, o);
       if (q.split(" ").every((w) => s.toLowerCase().includes(w) || u.n.toLowerCase().includes(w))) out.push({ token: s, symbol: s, name: u.n, exchange: u.ex, expiry: e, strike: k, lot: u.lot, tick: 0.05, kind: "OPTIDX", freeze: u.max + u.lot, max_qty: u.max });
     }
+    // contracts held in the demo answer with the same token as their position, as the real scrip list does
+    for (const p of positions) {
+      const u = UND.find((x) => p.symbol.startsWith(x.n))!;
+      if (!q.split(" ").every((w) => p.symbol.toLowerCase().includes(w))) continue;
+      const at = out.findIndex((i) => i.symbol === p.symbol);
+      if (at >= 0) out.splice(at, 1);
+      out.unshift({ token: p.token, symbol: p.symbol, name: u.n, exchange: p.exchange, expiry: p._expiry ?? "", strike: p._strike ?? 0, lot: u.lot, tick: 0.05, kind: "OPTIDX", freeze: u.max + u.lot, max_qty: u.max });
+    }
     return ok(out.slice(0, 20));
   }
   if (path.startsWith("/api/feed/watch")) return ok({ watching: 1 });
@@ -162,8 +173,24 @@ export function demoCall(path: string, body?: unknown, account = "main"): Promis
   if (path.startsWith("/api/margin")) return ok({ required: 84210.4 });
   if (path.startsWith("/api/order/place")) {
     const b = body as { quantity: number; sl?: unknown };
+    if (location.search.includes("fail") && (body as { transactiontype?: string }).transactiontype === "SELL")
+      return Promise.reject({ code: "AB1004", title: "Angel One had a temporary problem", message: "The order may or may not have gone.", hint: "Check the Orders page first.", broker: "" });
     const max = 1755, n = Math.ceil(b.quantity / max);
-    return ok({ orders: Array.from({ length: n }, (_, i) => ({ orderid: "D" + i, qty: Math.min(max, b.quantity - i * max), ms: 38 + i * 6 })), total_ms: 42 + n * 40, sliced: n > 1, max_per_order: max, error: null, unsent: 0, sl_armed: !!b.sl });
+    const made = Array.from({ length: n }, (_, i) => ({ orderid: `D${Date.now()}${placed++}`, qty: Math.min(max, b.quantity - i * max), ms: 38 + i * 6 }));
+    const f = body as unknown as Order, market = f.ordertype === "MARKET";
+    for (const m of made) orders.unshift({ ...orders[0], ...f, orderid: m.orderid, quantity: m.qty, filledshares: market ? m.qty : 0, averageprice: market ? 100 : 0,
+      _open: !market, _status: market ? "complete" : "open", _note: "", updatetime: new Date().toLocaleTimeString("en-GB") });
+    return ok({ orders: made, total_ms: 42 + n * 40, sliced: n > 1, max_per_order: max, error: null, unsent: 0, sl_armed: !!b.sl });
   }
   return ok({});
 }
+
+/** Sample notification lines for ?demo. The first one also pops up. */
+export const demoNotices = () => ([
+  { ago: 0, level: "error", cat: "order", title: "Order rejected: Not enough funds", message: "BUY 40 SENSEX15DEC2684200PE was rejected.", hint: "Check Funds. Reduce the quantity or add funds.", broker: "Insufficient Funds", account: "Main account", facts: { side: "BUY", symbol: "SENSEX15DEC2684200PE", qty: "40", filled: "0", price: "107.62", kind: "LIMIT", product: "INTRADAY", orderid: "251211000000412" } },
+  { ago: 95, level: "ok", cat: "order", title: "Order complete: SELL 65 NIFTY08DEC2625800PE at 98.10", account: "Main account", facts: { side: "SELL", symbol: "NIFTY08DEC2625800PE", qty: "65", filled: "65", avg: "98.10", kind: "MARKET", product: "INTRADAY", orderid: "251211000000398" } },
+  { ago: 420, level: "warn", cat: "system", title: "Order proxy problem", message: "The proxy did not answer.", hint: "Orders may fail. Use the Angel One app until this is fixed.", account: "Main account" },
+  { ago: 1900, level: "info", cat: "order", title: "Order placed: BUY 60 SENSEX29DEC2684100PE limit 139.64", account: "Rahul", facts: { side: "BUY", symbol: "SENSEX29DEC2684100PE", qty: "60", filled: "0", price: "139.64", kind: "LIMIT", product: "INTRADAY", orderid: "251211000000377" } },
+  { ago: 5400, level: "ok", cat: "system", title: "Logged in to Angel One.", account: "Main account" },
+  { ago: 90000, level: "error", cat: "risk", title: "NIFTY08DEC2625800CE still open after 3:25 PM", account: "Main account", facts: { net: "+130", symbol: "NIFTY08DEC2625800CE", product: "INTRADAY" } },
+] as const).map((n) => ({ ...n }));

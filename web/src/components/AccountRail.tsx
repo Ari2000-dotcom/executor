@@ -63,12 +63,9 @@ export default function AccountRail({ accounts, chosen, state, every, show }: {
         })}
         {!list.length && <li className="p-3 text-[12px] text-muted">No account matches.</li>}
       </ul>
-      <footer className="acct-foot">
+      <footer className="acct-foot" title={`Each account is read every ${Math.round(every / 1000)} s`}>
         <div className="flex items-baseline justify-between"><span className="text-muted">Total MTM</span><b className={`num text-[14px] ${tone(mtm) || "text-bright"}`}>{sgn(mtm)}</b></div>
-        <div className="text-[11px] text-muted">
-          Each account is read every {Math.round(every / 1000)} s.
-          {ids === null && ready.length > AUTO_LIMIT && ` The first ${AUTO_LIMIT} are ticked.`}
-        </div>
+        {ids === null && ready.length > AUTO_LIMIT && <div className="text-[11px] text-muted">The first {AUTO_LIMIT} are ticked.</div>}
       </footer>
     </aside>
   );

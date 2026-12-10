@@ -1,7 +1,9 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Bookmark, Check, LayoutGrid, Palette, RotateCcw, SlidersHorizontal, Table2, Type, Undo2, X } from "lucide-react";
-import { CHOICES, loadMine, loadPrefs, PRESETS, same, saveMine, savePrefs, START, type Prefs } from "../prefs";
+import FontSelect from "./FontSelect";
+import { CHOICES, loadMine, loadPrefs, NEEDS, PRESETS, same, saveMine, savePrefs, START, type Prefs } from "../prefs";
+import { useEscape, useOnlySidePanel } from "../overlay";
 
 const TABS = [
   { id: "presets", label: "Presets", icon: Bookmark },
@@ -12,6 +14,15 @@ const TABS = [
 ] as const;
 type Tab = (typeof TABS)[number]["id"];
 
+/** Is this font on the computer? A font that is missing measures the same as its fallback. */
+function installed(font: string) {
+  const pen = document.createElement("canvas").getContext("2d");
+  if (!pen) return true;
+  const wide = (family: string) => { pen.font = `32px ${family}`; return pen.measureText("Quantity 1234567890 WMil").width; };
+  return wide(`"${font}", monospace`) !== wide("monospace") || wide(`"${font}", serif`) !== wide("serif");
+}
+const offered = (k: "font" | "digits") => CHOICES[k].filter(([id]) => !NEEDS[id] || installed(NEEDS[id]));
+
 /** Colours, table, text and layout, chosen by the person looking at the screen.
  *  It opens at the side so the screen behind shows each change at once. */
 export default function DisplayMenu() {
@@ -20,11 +31,13 @@ export default function DisplayMenu() {
   const [p, setP] = useState(loadPrefs);
   const [before, setBefore] = useState(p); // as it was when the panel was opened, for Undo
   const [mine, setMine] = useState(loadMine);
+  useEscape(() => setOpen(false), open);
+  useOnlySidePanel("appearance", open, () => setOpen(false));
+  // pop-ups step aside, so they never cover the Done button
   useEffect(() => {
     if (!open) return;
-    const key = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
-    window.addEventListener("keydown", key);
-    return () => window.removeEventListener("keydown", key);
+    document.documentElement.dataset.side = "appearance";
+    return () => { delete document.documentElement.dataset.side; };
   }, [open]);
   const save = (next: Prefs) => { setP(next); savePrefs(next); };
 
@@ -117,12 +130,8 @@ export default function DisplayMenu() {
             {tab === "text" && (
               <>
                 {pick("size", "Size of everything", 6)}
-                {pick("font", "Text font", 2, (id, label) => <span data-font={id} style={{ fontFamily: "var(--font-ui)" }}>{label}</span>)}
-                {pick("digits", "Number font", 2, (id, label) => (
-                  <span data-digits={id} className="flex flex-col items-center gap-0.5">
-                    <span className="num text-[13px] text-bright">25,800.50</span><span className="text-[11px] text-muted">{label}</span>
-                  </span>
-                ))}
+                <FontSelect title="Text font" attr="data-font" sample="Nifty 25800 CE" value={p.font} options={offered("font")} onPick={(id) => save({ ...p, font: id as Prefs["font"] })} />
+                <FontSelect title="Number font" attr="data-digits" sample="25,800.50 +1,234" value={p.digits} options={offered("digits")} onPick={(id) => save({ ...p, digits: id as Prefs["digits"] })} />
                 {pick("weight", "Text weight", 3)}
               </>
             )}
@@ -135,6 +144,7 @@ export default function DisplayMenu() {
                 {pick("feeds", "Connection status", 2)}
                 {pick("statusbar", "Bottom status bar", 2)}
                 {pick("motion", "Animations", 2)}
+                {pick("cursor", "Mouse pointer", 4)}
               </>
             )}
           </div>

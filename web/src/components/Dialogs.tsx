@@ -113,7 +113,7 @@ export function ModifyDialog({ order, onClose }: { order: Order; onClose: () => 
 }
 
 export function StopLossDialog({ pos, onClose }: { pos: Position; onClose: () => void }) {
-  const { good, fail, log, refresh } = useApp();
+  const { good, fail, refresh } = useApp();
   const qc = useQueryClient();
   const live = useLtp(pos.exchange, pos.token) ?? pos.ltp;
   const long = pos.net > 0;
@@ -134,7 +134,6 @@ export function StopLossDialog({ pos, onClose }: { pos: Position; onClose: () =>
     try {
       saveGap(gap);
       const d = await api.stoploss({ key: pos.key, trigger: plan.trigger.toFixed(2), price: plan.limit.toFixed(2), allow_extra: anyway }, pos._acct?.id);
-      log("ok", `Stop loss placed on ${pos.symbol}.`);
       const n = d.orders.length;
       if (d.error) fail({ ...d.error, title: `Only ${n} stop loss order${n > 1 ? "s" : ""} went out. ${d.unsent} units are NOT protected`, message: `${d.error.title}. ${d.error.message}` });
       else good("Stop loss placed", `${pos.symbol}: ${side} ${Math.abs(pos.net)} units. Trigger ${inr(plan.trigger)}, limit ${inr(plan.limit)}${n > 1 ? `, sent as ${n} orders` : ""}.`);

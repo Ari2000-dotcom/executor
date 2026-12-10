@@ -1,6 +1,7 @@
 import { useEffect, type ReactNode } from "react";
 import type { ApiError } from "../api";
 import { X } from "lucide-react";
+import { useEscape } from "../overlay";
 
 export function PageHeader({ title, sub, right }: { title: string; sub?: ReactNode; right?: ReactNode }) {
   return (
@@ -107,11 +108,7 @@ export function NumBox({ value, onChange, step, min = 0, seed, unit, placeholder
 }
 
 export function Modal({ title, onClose, children, width = 440, tone }: { title: string; onClose: () => void; children: ReactNode; width?: number; tone?: Tone }) {
-  useEffect(() => {
-    const h = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    window.addEventListener("keydown", h);
-    return () => window.removeEventListener("keydown", h);
-  }, [onClose]);
+  useEscape(onClose);
   const head = tone ? `tone-${tone}` : "";
   return (
     <div className="fixed inset-0 z-40 overflow-y-auto bg-scrim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>

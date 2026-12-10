@@ -3,6 +3,13 @@ import { Briefcase, CircleCheck, Layers, LogOut, SquareCheck, X } from "lucide-r
 import { expiryKey, expiryShort, found, inr, niceName, posId, sgn, type Position } from "../api";
 import { useFunds } from "../hooks";
 import { useTickVersion } from "../ticks";
+import { onScreen } from "../screen";
+import { premiumOf } from "../premium";
+import PremiumFigure from "./PremiumFigure";
+import PayoffDialog, { payoffGroups } from "./PayoffDialog";
+import { saveCsv } from "../csv";
+import { getLtp } from "../ticks";
+import { ChartSpline, Download } from "lucide-react";
 import PositionsTable, { livePnl, type PositionHandlers } from "./PositionsTable";
 import FilterButton, { Choice, FilterRow, Select } from "./FilterButton";
 import { OptionChip } from "./InstrumentCell";
@@ -26,11 +33,11 @@ const matches = (f: F, p: Position) =>
 const sum = (rows: Position[]) => rows.reduce((s, p) => s + livePnl(p), 0);
 const tone = (v: number) => (v > 0 ? "text-up" : v < 0 ? "text-down" : "text-text");
 
-function Figure({ label, tip, children }: { label: string; tip: string; children: ReactNode }) {
+function Figure({ label, tip, money = true, children }: { label: string; tip: string; money?: boolean; children: ReactNode }) {
   return (
     <div className="stat" title={tip}>
       <span className="stat-name">{label}</span>
-      <span className="num stat-value">{children}</span>
+      <span className={`num stat-value ${money ? "money" : ""}`}>{children}</span>
     </div>
   );
 }
@@ -66,12 +73,25 @@ export default function PositionPanel({ id, positions, loggedIn, on, onExitAll, 
   const [picked, setPicked] = useState<string[]>([]);
   const [group, setGroup] = useState<"none" | "under" | "expiry" | "account" | "instrument">(multi ? "account" : "none");
   const box = useRef<HTMLElement>(null);
+  const [payoff, setPayoff] = useState(false);
+
+  // how each underlying is doing, for the tab on screen
+  const byUnder = [...positions.filter((p) => show === "all" || (show === "open") === p.open).reduce((m, p) => {
+    const x = m.get(p._under) ?? { pnl: 0, legs: 0 };
+    return m.set(p._under, { pnl: x.pnl + livePnl(p), legs: x.legs + 1 });
+  }, new Map<string, { pnl: number; legs: number }>())];
 
   const rows = positions.filter((p) => (show === "all" || (show === "open") === p.open) && matches(f, p));
   const unders = useMemo(() => [...new Set(positions.map((p) => p._under))].sort(), [positions]);
   const expiries = useMemo(() => [...new Set(positions.map((p) => p._expiry).filter(Boolean) as string[])].sort((a, b) => expiryKey(a) - expiryKey(b)), [positions]);
   const open = positions.filter((p) => p.open);
   const chosen = positions.filter((p) => picked.includes(posId(p)));
+  const premium = premiumOf(positions);
+  const picks = premiumOf(chosen);
+  // legs of one underlying in equal size: their premiums add up to one price, as traders quote a straddle
+  const combined = chosen.length > 1 && picks.count === chosen.length && chosen.every((p) => p._under === chosen[0]._under && Math.abs(p.net) === Math.abs(chosen[0].net))
+    ? picks.net / Math.abs(chosen[0].net) : null;
+
   const mis = positions.filter(isMis), cf = positions.filter((p) => !isMis(p));
   const misOpen = mis.filter((p) => p.open).length;
   const on_ = (Object.keys(f) as (keyof F)[]).filter((k) => f[k]);
@@ -86,12 +106,12 @@ export default function PositionPanel({ id, positions, loggedIn, on, onExitAll, 
   useEffect(() => {
     const focus = (e: Event) => {
       // only the panel on screen answers; the Desk keeps its tab when the Positions page is shown
-      if (!box.current?.offsetParent) return;
+      if (!onScreen(box.current)) return;
       const key = (e as CustomEvent<string>).detail;
       setByTab((x) => ({ ...x, all: NONE })); setShow("all");
       window.setTimeout(() => {
         const row = box.current?.querySelector<HTMLElement>(`tr[data-row="${CSS.escape(key)}"]`);
-        if (!row || !row.offsetParent) return;
+        if (!row || !onScreen(row)) return;
         row.scrollIntoView({ block: "center" });
         row.classList.add("flash");
         window.setTimeout(() => row.classList.remove("flash"), 3200);
@@ -103,6 +123,7 @@ export default function PositionPanel({ id, positions, loggedIn, on, onExitAll, 
 
   return (
     <section ref={box} className={`panel flex flex-col overflow-hidden ${fill ? "min-h-0 flex-1" : "shrink-0"}`}>
+      {payoff && <PayoffDialog positions={rows.some((p) => p.open) ? rows : positions} onClose={() => setPayoff(false)} />}
       <header className="pane-strip">
         {lead}
         <div className="pane-tabs" role="tablist">
@@ -116,6 +137,12 @@ export default function PositionPanel({ id, positions, loggedIn, on, onExitAll, 
           })}
         </div>
         <div className="flex-1" />
+        {payoffGroups(positions).length > 0 && (
+          <button type="button" className="filter-btn" title="Where your option legs make and lose money at expiry" onClick={() => setPayoff(true)}><ChartSpline size={13} aria-hidden />Payoff</button>
+        )}
+        <button type="button" className="filter-btn" disabled={!rows.length} title="Save the rows shown as a CSV file" onClick={() => saveCsv("positions",
+          ["Account", "Symbol", "Product", "Net qty", "Avg", "LTP", "MTM", "Bought", "Buy avg", "Sold", "Sell avg", "Stop loss qty"],
+          rows.map((p) => [p._acct?.label ?? "", p.symbol, p.product, p.net, p.avg, getLtp(p.exchange, p.token) ?? p.ltp, livePnl(p).toFixed(2), p.buyqty, p.buyavg, p.sellqty, p.sellavg, p.sl_qty]))}><Download size={13} aria-hidden />CSV</button>
         <FilterButton active={applied} onClear={() => set(NONE)} result={`${rows.length} of ${inTab} rows`}>
           <FilterRow label="Symbol">
             <input value={f.q} onChange={(e) => set({ q: e.target.value })} placeholder="Search symbol" aria-label="Search symbol" autoFocus className="input !h-[28px] !text-[12px]" />
@@ -141,18 +168,39 @@ export default function PositionPanel({ id, positions, loggedIn, on, onExitAll, 
         <Figure label="Total MTM" tip="Open and closed positions together"><span className={tone(sum(positions))}>{positions.length ? sgn(sum(positions)) : "-"}</span></Figure>
         <Figure label="Intraday (MIS) MTM" tip="Positions in MIS, closed the same day"><span className={tone(sum(mis))}>{mis.length ? sgn(sum(mis)) : "-"}</span></Figure>
         <Figure label="Carry forward MTM" tip="Positions in NRML or CNC, which can stay overnight"><span className={tone(sum(cf))}>{cf.length ? sgn(sum(cf)) : "-"}</span></Figure>
+        {premium.count > 0 && (
+          <>
+            <Figure label="Premium received" tip="Premium of the options you have sold and still hold, at their average price">{inr(premium.received)}</Figure>
+            <Figure label="Premium paid" tip="Premium of the options you have bought and still hold, at their average price">{inr(premium.paid)}</Figure>
+            <Figure label="Net premium" tip="Premium received less premium paid. Cr: you took in more than you paid. Dr: you paid more"><PremiumFigure value={premium.net} /></Figure>
+          </>
+        )}
         <Figure label="Margin used" tip="Margin blocked by your positions and orders">{funds ? inr(funds.used) : "-"}</Figure>
         <Figure label="Cash free" tip="Cash available to trade">{funds ? inr(funds.cash) : "-"}</Figure>
-        <Figure label="Intraday still open" tip="MIS positions that have to be squared off today"><span className={misOpen ? "text-warn-ink" : "text-up"}>{misOpen}</span></Figure>
+        <Figure money={false} label="Intraday still open" tip="MIS positions that have to be squared off today"><span className={misOpen ? "text-warn-ink" : "text-up"}>{misOpen}</span></Figure>
       </div>
+
+      {byUnder.length > 1 && (
+        <div className="under-strip" role="group" aria-label="By underlying">
+          {byUnder.map(([under, x]) => (
+            <button key={under} type="button" aria-pressed={f.under === under} title={f.under === under ? "Show every underlying" : `Show only ${under}`} onClick={() => set({ under: f.under === under ? "" : under })}>
+              <b>{under}</b>
+              <span className="text-muted">{x.legs} leg{x.legs > 1 ? "s" : ""}</span>
+              <span className={`num money ${x.pnl > 0 ? "text-up" : x.pnl < 0 ? "text-down" : "text-muted"}`}>{sgn(x.pnl)}</span>
+            </button>
+          ))}
+        </div>
+      )}
 
       {chosen.length > 0 && (
         <div className="selected-bar">
           <SquareCheck size={14} aria-hidden />
           <span className="font-semibold">{chosen.length} leg{chosen.length > 1 ? "s" : ""} chosen</span>
-          <span>MTM <b className={`num ${tone(sum(chosen))}`}>{sgn(sum(chosen))}</b></span>
-          <span className="text-muted">Intraday <b className={`num ${tone(sum(chosen.filter(isMis)))}`}>{sgn(sum(chosen.filter(isMis)))}</b></span>
-          <span className="text-muted">Carry forward <b className={`num ${tone(sum(chosen.filter((p) => !isMis(p))))}`}>{sgn(sum(chosen.filter((p) => !isMis(p))))}</b></span>
+          <span>MTM <b className={`num money ${tone(sum(chosen))}`}>{sgn(sum(chosen))}</b></span>
+          <span className="text-muted">Intraday <b className={`num money ${tone(sum(chosen.filter(isMis)))}`}>{sgn(sum(chosen.filter(isMis)))}</b></span>
+          <span className="text-muted">Carry forward <b className={`num money ${tone(sum(chosen.filter((p) => !isMis(p))))}`}>{sgn(sum(chosen.filter((p) => !isMis(p))))}</b></span>
+          {picks.count > 0 && <span className="text-muted">Net premium <PremiumFigure value={picks.net} /></span>}
+          {combined !== null && <span className="text-muted" title="Premium of the chosen legs added per quantity, as for a straddle or strangle">Combined <PremiumFigure value={combined} /> per qty</span>}
           <button type="button" className="btn-ghost btn-sm ml-auto" onClick={() => setPicked([])}><X size={13} aria-hidden />Clear choice</button>
         </div>
       )}

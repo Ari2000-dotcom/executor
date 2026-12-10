@@ -14,7 +14,7 @@ import { instrumentKey, Name } from "./InstrumentCell";
 import { SideTag } from "./ui";
 import { accountCol, underContract } from "./PositionsTable";
 
-export type OrderHandlers = { modify: (o: Order) => void; cancel: (o: Order) => void; manage: (o: Order) => void };
+export type OrderHandlers = { modify: (o: Order) => void; cancel: (o: Order) => void; manage: (o: Order) => void; view: (o: Order) => void };
 
 export const isFilled = (o: Order) => /complete/i.test(o._status) && num(o.filledshares) > 0;
 const dead = (o: Order) => /rejected|cancel/i.test(o._status);
@@ -51,7 +51,7 @@ function columns(on: { current: OrderHandlers }, held: { current: Position[] }, 
     { id: "expiry", head: "Expiry", size: 74, drop: 3, align: "right", value: (o) => (o._expiry ? expiryKey(o._expiry) : 0), cell: (o) => <span className="text-muted">{expiryShort(o._expiry) || "-"}</span> },
     { id: "qty", head: "Filled / Qty", size: 108, align: "right", value: (o) => num(o.quantity), filter: "range",
       cell: (o) => (
-      <span className="inline-grid" style={{ gridTemplateColumns: `${digits.current}ch 2ch ${digits.current}ch` }}><span className="text-right">{units(num(o.filledshares))}</span><span className="text-center text-muted">/</span><span className="text-right text-muted">{units(num(o.quantity))}</span></span>
+      <span className="inline-grid" style={{ gridTemplateColumns: `${digits.current}ch auto ${digits.current}ch` }}><span className="text-right">{units(num(o.filledshares))}</span><span className="px-[3px] text-muted">/</span><span className="text-left text-muted">{units(num(o.quantity))}</span></span>
     ) },
     { id: "ltp", head: "LTP", size: 92, drop: 2, align: "right", cell: (o) => <Ltp o={o} /> },
     { id: "type", head: "Type", size: 76, drop: 5, gap: true, value: (o) => KIND[o.ordertype] ?? o.ordertype, filter: "set", cell: (o) => <span className="text-ink2">{KIND[o.ordertype] ?? o.ordertype}</span> },
@@ -100,8 +100,8 @@ export default function OrdersTable({ id, rows, d, group = "none", on, empty }: 
     <DataGrid id={id} rows={list} cols={cols} density={d} empty={empty}
       rowId={orderId}
       rowClass={(o) => `${dead(o) ? "closed" : o.transactiontype === "BUY" ? "leg-buy" : "leg-sell"} ${going.get(orderId(o)) === "cancel" ? "leaving" : going.get(orderId(o)) === "sending" ? "sending" : ""}`}
-      rowTitle={(o) => `${o.tradingsymbol}  ·  order ${o.orderid || o.uniqueorderid || ""}${o._app_only ? "  ·  set in Angel One: see its prices and change or cancel it there" : ""}${o.updatetime ? "  ·  " + o.updatetime : ""}`}
-      onRowClick={(o) => (isFilled(o) ? () => handlers.current.manage(o) : undefined)}
+      rowTitle={(o) => `Click for the position and every order in it\n${o.tradingsymbol}  ·  order ${o.orderid || o.uniqueorderid || ""}${o._app_only ? "  ·  set in Angel One: see its prices and change or cancel it there" : ""}${o.updatetime ? "  ·  " + o.updatetime : ""}`}
+      onRowClick={(o) => () => handlers.current.view(o)}
       subRow={(o) => (o._note ? <span className="flex items-center gap-1.5"><Flag size={13} level={/rejected/i.test(o._status) ? "danger" : "warn"} />{o._note}</span> : null)}
       groupBy={group === "none" ? undefined : (o) => (group === "account" ? o._acct?.label ?? "" : group === "instrument" ? o.tradingsymbol : group === "hour" ? hourOf(o) : group === "under" ? o._under : o._expiry ?? "")}
       groupOrder={group === "hour" ? latestFirst : undefined}

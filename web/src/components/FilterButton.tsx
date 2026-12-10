@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Funnel, RotateCcw, X } from "lucide-react";
+import { useEscape } from "../overlay";
 
 /** One "Filter" button. Everything that narrows a table lives in the panel under it; what is switched on
  *  shows beside the button, so a short list is never a mystery. */
@@ -18,13 +19,12 @@ export default function FilterButton({ active, onClear, result, children }: {
   useEffect(() => {
     if (!at) return;
     const down = (e: MouseEvent) => { const t = e.target as Node; if (!panel.current?.contains(t) && !btn.current?.contains(t)) setAt(null); };
-    const key = (e: KeyboardEvent) => e.key === "Escape" && setAt(null);
     const close = () => setAt(null);
     document.addEventListener("mousedown", down);
-    window.addEventListener("keydown", key);
     window.addEventListener("resize", close);
-    return () => { document.removeEventListener("mousedown", down); window.removeEventListener("keydown", key); window.removeEventListener("resize", close); };
+    return () => { document.removeEventListener("mousedown", down); window.removeEventListener("resize", close); };
   }, [at]);
+  useEscape(() => setAt(null), !!at);
   const toggle = () => {
     const r = btn.current!.getBoundingClientRect();
     setAt(at ? null : { right: Math.max(8, window.innerWidth - r.right), top: r.bottom + 6 });

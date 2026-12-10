@@ -2,6 +2,9 @@ import { useEffect, useMemo, useState } from "react";
 import { CircleAlert, CircleCheck, Clock3, ListOrdered, XCircle } from "lucide-react";
 import { expiryShort, niceName, type Order, type Position } from "../api";
 import { useApp } from "../store";
+import { useShown } from "../screen";
+import { saveCsv } from "../csv";
+import { Download } from "lucide-react";
 import { useAccounts, useBook } from "../hooks";
 import { useAllBooks, useMulti } from "../multi";
 import AccountRail from "../components/AccountRail";
@@ -27,9 +30,9 @@ const facts = (o: Order) => ({ under: o._under, expiry: o._expiry, opt: o._opt, 
 
 const PAGE = "page mx-auto flex h-full max-w-[2000px] p-1.5";
 
-export default function OrdersPage({ shown }: { shown: boolean }) {
+export default function OrdersPage() {
   const accounts = useAccounts().data ?? [];
-  return useMulti().all && accounts.length > 1 ? <Several shown={shown} /> : <One />;
+  return useMulti().all && accounts.length > 1 ? <Several /> : <One />;
 }
 
 function One() {
@@ -43,7 +46,8 @@ function One() {
   );
 }
 
-function Several({ shown }: { shown: boolean }) {
+function Several() {
+  const shown = useShown();
   const accounts = useAccounts().data ?? [];
   const books = useAllBooks(accounts, shown);
   const [bulk, setBulk] = useState(false);
@@ -91,6 +95,9 @@ function Orders({ all, positions, loggedIn, loading, multi }: { all: Order[]; po
             })}
           </div>
           <div className="flex-1" />
+          <button type="button" className="filter-btn" disabled={!rows.length} title="Save the orders shown as a CSV file" onClick={() => saveCsv("orders",
+            ["Account", "Time", "Order no", "Symbol", "Side", "Product", "Type", "Quantity", "Filled", "Price", "Trigger", "Avg fill", "Status", "Note"],
+            rows.map((o) => [o._acct?.label ?? "", o.updatetime, o.orderid, o.tradingsymbol, o.transactiontype, o.producttype, o.ordertype, o.quantity, o.filledshares, o.price, o.triggerprice, o.averageprice, o._status, o._note]))}><Download size={13} aria-hidden />CSV</button>
           <FilterButton active={applied} onClear={() => set(F0)} result={`${rows.length} of ${all.filter((o) => inTab(st, o)).length} orders`}>
             <FilterRow label="Symbol"><input value={f.q} onChange={(e) => set({ q: e.target.value })} placeholder="Search symbol" aria-label="Search symbol" autoFocus className="input !h-[28px] !text-[12px]" /></FilterRow>
             <FilterRow label="Underlying"><Select label="Underlying" value={f.under} onChange={(under) => set({ under })} options={unders.map((u) => [u, u])} /></FilterRow>

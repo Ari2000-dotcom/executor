@@ -129,6 +129,16 @@
 [data-font="source"] { --font-ui: "Source Sans 3", "Segoe UI", sans-serif; }
 [data-font="opensans"] { --font-ui: "Open Sans", "Segoe UI", sans-serif; }
 [data-font="system"] { --font-ui: "Segoe UI", system-ui, sans-serif; }
+[data-font="variable"] { --font-ui: "Segoe UI Variable Text", "Segoe UI", sans-serif; }
+[data-font="bahnschrift"] { --font-ui: "Bahnschrift", "Segoe UI", sans-serif; }
+[data-font="calibri"] { --font-ui: "Calibri", "Segoe UI", sans-serif; }
+[data-font="verdana"] { --font-ui: "Verdana", "Segoe UI", sans-serif; }
+[data-font="tahoma"] { --font-ui: "Tahoma", "Segoe UI", sans-serif; }
+[data-font="trebuchet"] { --font-ui: "Trebuchet MS", "Segoe UI", sans-serif; }
+[data-font="arial"] { --font-ui: "Arial", sans-serif; }
+[data-digits="cascadia"] { --font-num: "Cascadia Mono", Consolas, monospace; }
+[data-digits="consolas"] { --font-num: Consolas, monospace; }
+[data-digits="courier"] { --font-num: "Courier New", monospace; }
 [data-digits="plex"] { --font-num: "IBM Plex Mono", Consolas, monospace; }
 [data-digits="jetbrains"] { --font-num: "JetBrains Mono", Consolas, monospace; }
 [data-digits="roboto"] { --font-num: "Roboto Mono", Consolas, monospace; }

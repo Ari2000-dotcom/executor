@@ -5,6 +5,7 @@ import { useApp } from "../store";
 import { calm, isMarked, LEAVE_MS, mark, unmark, wait } from "../motion";
 import { ConfirmDialog, ModifyDialog, StopLossDialog } from "./Dialogs";
 import FillDialog from "./FillDialog";
+import OrderDetail from "./OrderDetail";
 
 // in the all-accounts view every confirmation names the account it will act on
 const who = (a?: Acct) => (a ? ` · ${a.label}` : "");
@@ -14,6 +15,8 @@ const whose = (a?: Acct) => (a ? `Account: ${a.label} (${a.client})\n\n` : "");
 export function useOrderActions(positions: Position[]) {
   const { fail, good, refresh } = useApp();
   const qc = useQueryClient();
+  const [view, setView] = useState<Order | null>(null);
+  const [held, setHeld] = useState<Position | null>(null);
   const [edit, setEdit] = useState<Order | null>(null);
   const [fill, setFill] = useState<Order | null>(null);
   const [sl, setSl] = useState<Position | null>(null);
@@ -80,6 +83,8 @@ export function useOrderActions(positions: Position[]) {
   const ocoWarning = exitHasOco ? "\n\nExecutor does not cancel the OCO order set in Angel One. After the exit, check in the Angel One app that it is gone, or it can open a new position." : "";
   const dialogs = (
     <>
+      {view && <OrderDetail order={view} positions={positions} onClose={() => setView(null)} on={{ modify: setEdit, cancel, manage: setFill, addSl: setSl, exit: setExit }} />}
+      {held && <OrderDetail position={held} positions={positions} onClose={() => setHeld(null)} on={{ modify: setEdit, cancel, manage: setFill, addSl: setSl, exit: setExit }} />}
       {edit && <ModifyDialog order={edit} onClose={() => setEdit(null)} />}
       {fill && <FillDialog order={fill} positions={fill._acct?.positions ?? positions} onClose={() => setFill(null)} />}
       {sl && <StopLossDialog pos={sl} onClose={() => setSl(null)} />}
@@ -98,5 +103,5 @@ Stop loss orders do not move with it: afterwards, cancel the old one and place i
       )}
     </>
   );
-  return { orders: { modify: setEdit, cancel, manage: setFill }, positions: { addSl: setSl, exit: setExit, convert: setConv }, askCancelAll: () => setCancelAll(true), askExitAll: () => setExit("all"), dialogs };
+  return { orders: { modify: setEdit, cancel, manage: setFill, view: setView }, positions: { addSl: setSl, exit: setExit, convert: setConv, view: setHeld }, askCancelAll: () => setCancelAll(true), askExitAll: () => setExit("all"), dialogs };
 }

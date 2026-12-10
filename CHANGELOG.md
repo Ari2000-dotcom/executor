@@ -4,7 +4,38 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+### Fixed
+- One Escape now closes only the panel or dialog opened last; the two side panels no longer open over each other.
+- On narrow windows the 3:25 PM warning starts as an edge tab, so it does not cover the order ticket.
+
 ### Changed
+- A basket sends no sell until every buy has filled. Order guards: a lot limit and no new orders after the loss
+  limit. A day report with turnover, rejections and your own note.
+- Basket orders (reviewed first, buys sent first, stops at the first problem), a watchlist, and live index levels in
+  the status bar, on the ticket and on the payoff chart.
+- Payoff at expiry chart for open option legs; lots worked out from a risk amount; optional sounds for fills,
+  rejections and alerts; CSV download for positions and orders.
+- Days left to expiry on positions and the ticket; clicking a position opens its detail and today's orders.
+- Option money worked out for you: credit or premium with the sum shown, breakeven and most you can make or lose on
+  the ticket; credit, breakeven and combined premium on positions and in the order detail.
+- Clicking any order opens its detail: the order, the position (open or closed) with net quantity, and every order
+  in that contract today with the net after each.
+- Click the MTM figure for the day's high, low and line, with a loss limit and a profit target that warn you.
+- The ticket shows the loss at the stop before you send, and when an option buy costs more than your cash.
+- Positions show a total for each underlying; click one to see only its legs.
+- The Trade screen shows your position and waiting orders in the chosen contract beside the ticket, with Exit,
+  stop loss, modify and cancel; other open positions load with a click. The panels and the contract can be closed. Press ? for the list of keys.
+- Price alerts under the order ticket (they ring only while the page is open and place no order), one-click lot
+  sizes, and a Hide money switch (key H).
+- Keys 1 to 7 change screen and / finds an instrument. The Trade screen keeps the last six contracts one click away.
+- Notifications and the warning card are flat and square like the rest of the terminal; empty funds figures are dimmed.
+- Much faster screen switching: screens stay laid out and stop redrawing while hidden, no fade-in, fewer table
+  measurements, totals follow prices four times a second.
+- The bell opens a notification log: every message with its date and time (India time), filters, search, CSV download.
+  It is saved in the browser. Pop-ups use the sonner library.
+- Notifications pick out side, quantity, contract and price, and show an order's details field by field.
+- Appearance: the app's own mouse pointer (also plain arrow, black or web), and more fonts in two drop-downs.
+- The 3:25 PM warning is a corner card that can be tucked into a tab at the edge, in place of the full-width banner.
 - Positions and Orders can show several accounts together: an account list, grouping by account or instrument,
   and every button acting on that row's own account. Exit all and Cancel all cover the ticked accounts: each is listed first, then its answer is shown.
 - Appearance panel: presets and a saved layout, many more colour, table, text and layout choices, Reset / Undo / Done.

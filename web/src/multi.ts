@@ -25,8 +25,8 @@ export function useAllBooks(accounts: AccountRow[], shown: boolean) {
   const chosen = ids ? ready.filter((a) => ids.includes(a.id)) : ready.slice(0, AUTO_LIMIT);
   // the more accounts, the longer between two reads of the same one
   const every = Math.max(3000, chosen.length * 300);
-  const books = useQueries({ queries: chosen.map((a) => ({ queryKey: ["abook", a.id], queryFn: () => call<Book>("/api/book", undefined, a.id), enabled: shown, refetchInterval: every, retry: false })) });
-  const funds = useQueries({ queries: chosen.map((a) => ({ queryKey: ["afunds", a.id], queryFn: () => call<Funds>("/api/funds", undefined, a.id), enabled: shown, refetchInterval: every * 4, retry: false })) });
+  const books = useQueries({ queries: chosen.map((a) => ({ queryKey: ["abook", a.id], queryFn: () => call<Book>("/api/book", undefined, a.id), subscribed: shown, enabled: shown, refetchInterval: every, retry: false })) });
+  const funds = useQueries({ queries: chosen.map((a) => ({ queryKey: ["afunds", a.id], queryFn: () => call<Funds>("/api/funds", undefined, a.id), subscribed: shown, enabled: shown, refetchInterval: every * 4, retry: false })) });
 
   const state = new Map<string, AccountState>();
   const positions: Position[] = [];

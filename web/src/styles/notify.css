@@ -1,0 +1,89 @@
+/* Notification log and its pop-ups. The level colour is the only colour on a card. */
+.lv-error { --lv: var(--down); }
+.lv-warn { --lv: var(--warn-ink); }
+.lv-ok { --lv: var(--up); }
+.lv-info { --lv: var(--focus); }
+
+.note-icon { display: flex; margin-top: 1px; }
+
+/* the pop-up: what happened, the order, what to do. Flat and ruled like the rest of the terminal. */
+.pu { position: relative; width: var(--width); max-width: 94vw; overflow: hidden; white-space: normal; border: 1px solid var(--line-strong); border-left: 3px solid var(--lv); border-radius: 2px; background: var(--panel); color: var(--text); box-shadow: var(--shadow); }
+.pu-head { display: flex; align-items: flex-start; gap: 9px; padding: 9px 6px 8px 10px; }
+.pu-badge { display: flex; margin-top: 1px; }
+.pu-title { font-size: 13px; font-weight: 600; line-height: 1.3; color: var(--bright, inherit); }
+.pu-sub { display: flex; min-width: 0; align-items: center; gap: 10px; margin-top: 2px; font-size: 11px; color: var(--muted); }
+.pu-word { display: none; }
+.pu-close { display: flex; width: 22px; height: 22px; flex: none; align-items: center; justify-content: center; color: var(--muted); }
+.pu-close:hover { background: var(--hover); color: var(--bright); }
+.pu-ticket { border-top: 1px solid var(--line); }
+.pu-contract { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 10px; font-size: 13px; }
+.pu-figures { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; border-top: 1px solid var(--line); }
+.pu-figures > span { display: flex; min-width: 0; flex-direction: column; border-right: 1px solid var(--line); padding: 4px 10px 5px; }
+.pu-figures > span:last-child { border-right: 0; }
+.pu-figures small { font-size: 11px; color: var(--muted); }
+.pu-figures b { font-size: 14px; font-weight: 600; line-height: 1.25; color: var(--bright, inherit); }
+.pu-figures b.text-up { color: var(--up); }
+.pu-figures b.text-down { color: var(--down); }
+.pu-text { border-top: 1px solid var(--line); padding: 6px 10px; font-size: 12px; line-height: 1.5; }
+.pu-hint { border-top: 1px solid var(--line); padding: 6px 10px; font-size: 12px; line-height: 1.4; color: var(--bright, inherit); }
+.pu-hint svg { display: none; }
+.pu-foot { display: flex; align-items: center; gap: 10px; border-top: 1px solid var(--line); background: var(--raised); padding: 4px 10px; font-size: 11px; color: var(--muted); }
+.pu-foot button { flex: none; padding: 1px 0; font-weight: 600; color: var(--buy); }
+.pu-foot button:hover { text-decoration: underline; }
+/* how long a message that leaves by itself has left; sonner stops its clock under the mouse, so the bar stops too */
+.pu-timer { position: absolute; inset: auto 0 0 0; height: 2px; transform-origin: left; background: var(--lv); animation: pu-run linear forwards; }
+[data-sonner-toaster]:hover .pu-timer { animation-play-state: paused; }
+@keyframes pu-run { to { transform: scaleX(0); } }
+@media (prefers-reduced-motion: reduce) { .pu-timer { display: none; } }
+
+
+.note-panel { animation: notein 0.09s cubic-bezier(0.2, 0.8, 0.3, 1); white-space: normal; }
+@keyframes notein { from { opacity: 0; transform: translateX(28px); } }
+
+.note-tab { display: inline-flex; flex: 1; align-items: center; justify-content: center; gap: 5px; border-radius: 3px; padding: 4px 2px; font-size: 12px; color: var(--ink2, inherit); }
+.note-tab span { font-size: 11px; opacity: 0.65; }
+.note-tab:hover { background: var(--hover); }
+.note-tab.on { background: var(--raised); box-shadow: inset 0 -2px 0 var(--focus); font-weight: 600; }
+
+.note-day { position: sticky; top: 0; z-index: 1; border-bottom: 1px solid var(--line); background: var(--raised); padding: 4px 14px; font-size: 11px; font-weight: 600; }
+.note-row { display: flex; gap: 10px; border-bottom: 1px solid var(--line); border-left: 3px solid transparent; padding: 9px 14px 9px 11px; }
+.note-row:hover { background: var(--hover); }
+.note-row.unread { border-left-color: var(--lv); background: color-mix(in srgb, var(--lv) 7%, var(--panel)); }
+.note-tag { border: 1px solid var(--line); border-radius: 3px; padding: 0 5px; }
+.note-times { flex: none; border-radius: 3px; background: color-mix(in srgb, var(--lv) 22%, var(--panel)); padding: 0 5px; font-size: 11px; font-weight: 600; }
+
+.note-badge { position: absolute; right: 0; top: 0; min-width: 15px; border-radius: 8px; background: var(--focus); padding: 0 4px; font-size: 10px; font-weight: 700; line-height: 15px; color: #fff; pointer-events: none; }
+.note-badge.urgent { background: var(--fill-red); }
+
+/* figures that matter inside the words */
+.hl-side { font-weight: 700; }
+.hl-side.buy { color: var(--buy); }
+.hl-side.sell { color: var(--sell); }
+.hl-sym { font-weight: 600; color: var(--bright, inherit); }
+.hl-qty { display: inline-block; border-radius: 3px; background: color-mix(in srgb, var(--focus) 24%, var(--panel)); padding: 0 5px; font-weight: 700; line-height: 1.45; color: var(--bright, inherit); }
+.hl-px { font-weight: 700; }
+
+/* a contract in words: underlying, strike, CE or PE, expiry */
+.ct { display: inline-flex; flex-wrap: wrap; align-items: baseline; column-gap: 5px; vertical-align: baseline; }
+.ct b { font-weight: 700; color: var(--bright, inherit); }
+.ct-exp { font-size: 11px; font-weight: 400; color: var(--muted); }
+.note-contract { display: flex; flex-wrap: wrap; margin-top: 6px; border-block: 1px solid var(--line); }
+.note-contract > span { display: flex; flex-direction: column; gap: 1px; padding: 3px 18px 4px 0; line-height: 1.25; }
+.note-contract small { font-size: 10px; color: var(--muted); }
+.note-contract b { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; font-size: 13px; font-weight: 700; color: var(--bright, inherit); }
+
+/* the order or position, field by field */
+.note-facts { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 4px 16px; margin-top: 5px; }
+.note-fact { display: flex; min-width: 0; flex-direction: column; line-height: 1.25; }
+.note-fact small { font-size: 10px; color: var(--muted); }
+.note-fact b { overflow-wrap: anywhere; font-size: 11.5px; font-weight: 600; }
+.note-fact.big { background: color-mix(in srgb, var(--focus) 22%, var(--panel)); padding: 0 7px; }
+.note-fact.big b { font-size: 15px; font-weight: 700; }
+
+@media (prefers-reduced-motion: reduce) { .note-panel { animation: none; } }
+
+/* with the Appearance panel open, pop-ups move to its left */
+:root[data-side="appearance"] [data-sonner-toaster] { right: 384px !important; }
+
+/* a pop-up waiting behind the front one is cut to its height, so no taller one sticks out over the warning card */
+[data-sonner-toast][data-expanded="false"][data-front="false"] .pu { height: var(--front-toast-height); overflow: hidden; }

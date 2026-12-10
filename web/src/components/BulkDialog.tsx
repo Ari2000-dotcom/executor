@@ -13,7 +13,7 @@ const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 /** Exit all or cancel all across the ticked accounts. It names every account before anything is sent, and
  *  then keeps each account's answer on screen next to what is still open there. */
 export default function BulkDialog({ kind, accounts, state, onClose }: { kind: Bulk; accounts: AccountRow[]; state: Map<string, AccountState>; onClose: () => void }) {
-  const { log, refresh } = useApp();
+  const { notify, refresh } = useApp();
   const qc = useQueryClient();
   const exit = kind === "exit";
   const word = exit ? "open position" : "waiting order";
@@ -58,7 +58,7 @@ export default function BulkDialog({ kind, accounts, state, onClose }: { kind: B
     // all accounts at once: each has its own login and its own order limit, so none waits for another
     Promise.all(targets.map(async (a) => {
       const r = await one(a);
-      log(r.bad ? "error" : "ok", `${a.label}: ${r.text}`);
+      notify({ level: r.bad ? "error" : "ok", cat: "order", title: r.text, account: a.label });
       setResults((x) => ({ ...x, [a.id]: r }));
       qc.invalidateQueries({ queryKey: ["abook", a.id] });
     })).then(refresh);

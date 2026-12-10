@@ -3,6 +3,7 @@ import { ArrowRight, ShieldCheck } from "lucide-react";
 import Flag from "./Flag";
 import { Code } from "./InstrumentCell";
 import type { Issue } from "../api";
+import { useEscape } from "../overlay";
 
 const LOOK = { danger: "need action", warn: "to review", info: "to note" } as const;
 
@@ -13,11 +14,10 @@ export default function Alerts({ issues, onShow }: { issues: Issue[]; onShow: (i
   useEffect(() => {
     if (!open) return;
     const down = (e: MouseEvent) => { if (!box.current?.contains(e.target as Node)) setOpen(false); };
-    const key = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
     document.addEventListener("mousedown", down);
-    window.addEventListener("keydown", key);
-    return () => { document.removeEventListener("mousedown", down); window.removeEventListener("keydown", key); };
+    return () => document.removeEventListener("mousedown", down);
   }, [open]);
+  useEscape(() => setOpen(false), open);
 
   const count = (level: Issue["level"]) => issues.filter((i) => i.level === level).length;
   const danger = count("danger"), warn = count("warn");

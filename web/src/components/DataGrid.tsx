@@ -6,7 +6,9 @@ import {
 } from "@tanstack/react-table";
 import { ArrowDown, ArrowUp, ChevronDown, Columns3, Funnel } from "lucide-react";
 import { useBox, type Density } from "./density";
+import { onScreen, useShown } from "../screen";
 import { Empty } from "./ui";
+import { useEscape } from "../overlay";
 
 declare module "@tanstack/react-table" {
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
@@ -82,11 +84,10 @@ export default function DataGrid<T>({ id, rows, cols, rowId, rowClass, onRowClic
   useEffect(() => {
     if (!menu) return;
     const down = (e: MouseEvent) => { if (!menuBox.current?.contains(e.target as Node)) setMenu(null); };
-    const key = (e: KeyboardEvent) => e.key === "Escape" && setMenu(null);
     document.addEventListener("mousedown", down);
-    window.addEventListener("keydown", key);
-    return () => { document.removeEventListener("mousedown", down); window.removeEventListener("keydown", key); };
+    return () => document.removeEventListener("mousedown", down);
   }, [menu]);
+  useEscape(() => setMenu(null), !!menu);
   const openMenu = (e: { preventDefault: () => void; clientX: number; clientY: number; currentTarget: Element }) => {
     e.preventDefault();
     // a key press has no pointer position, so the list opens under the button instead
@@ -130,7 +131,7 @@ export default function DataGrid<T>({ id, rows, cols, rowId, rowClass, onRowClic
   const order = useRef(cols);
   const measure = useCallback(() => {
     const table = box.current?.querySelector("table");
-    if (!table || !table.offsetParent) return;
+    if (!table || !onScreen(table)) return;
     const found: Record<string, number> = {};
     const extra: Record<string, number> = {};
     table.querySelectorAll<HTMLTableRowElement>("thead tr, tbody tr:not(.grp):not(.note):not(.none), tfoot tr").forEach((row) => {
@@ -154,14 +155,13 @@ export default function DataGrid<T>({ id, rows, cols, rowId, rowClass, onRowClic
       return grown.length ? { ...old, ...Object.fromEntries(grown) } : old;
     });
   }, [box]);
-  useLayoutEffect(measure);
   useEffect(() => {
     const el = box.current;
     if (!el) return;
     // prices tick inside their own cells, without redrawing the table
-    // at most a few times a second, however fast the market is
+    // about once a second, however fast the market is
     let timer = 0;
-    const soon = () => { if (!timer) timer = window.setTimeout(() => { timer = 0; measure(); }, 300); };
+    const soon = () => { if (!timer) timer = window.setTimeout(() => { timer = 0; measure(); }, 800); };
     const cells = new MutationObserver(soon);
     cells.observe(el, { subtree: true, childList: true, characterData: true });
     const looks = new MutationObserver(() => { setNeed({}); soon(); });
@@ -170,7 +170,8 @@ export default function DataGrid<T>({ id, rows, cols, rowId, rowClass, onRowClic
     return () => { window.clearTimeout(timer); cells.disconnect(); looks.disconnect(); };
   }, [box, measure]);
   // a different window width starts the measuring over, so columns hidden on a narrow window come back
-  useLayoutEffect(() => { setNeed({}); }, [size.w]);
+  const wasWide = useRef(size.w);
+  useLayoutEffect(() => { if (wasWide.current !== size.w) { wasWide.current = size.w; setNeed({}); } }, [size.w]);
   // Short of room, the row buttons drop their words before anything else is hidden.
   const wide = (c: Col<T>) => (c.pin ? c.size : Math.max(sizing[c.id] ?? c.size, need[c.id] ?? 0));
   const kept = cols.filter((c) => !off.includes(c.id));
@@ -189,6 +190,18 @@ export default function DataGrid<T>({ id, rows, cols, rowId, rowClass, onRowClic
   const view = kept.filter((c) => !hidden.has(c.id));
   off.forEach((i) => hidden.add(i)); // cells carry what a switched-off column would have said
   order.current = view;
+  // measured only when the shape of the table changes; figures changing in place are caught by the watcher above
+  const shape = view.map((c) => c.id).join();
+  // React runs this again when a hidden screen comes back; an unchanged table is left alone
+  const measured = useRef<unknown[]>([]);
+  const visible = useShown();
+  useLayoutEffect(() => {
+    const now = [shape, rows.length, size.w, need];
+    if (now.every((v, i) => v === measured.current[i])) return;
+    if (!onScreen(box.current)) return;
+    measured.current = now;
+    measure();
+  }, [box, measure, shape, rows.length, size.w, need, visible]);
   const base = view.map(narrow);
   const total = base.reduce((s, w) => s + w, 0);
   const free = !custom && size.w > total ? Math.floor((size.w - total) / view.filter((c) => !c.pin).length) : 0;
@@ -294,8 +307,10 @@ export default function DataGrid<T>({ id, rows, cols, rowId, rowClass, onRowClic
                 const sub = subRow?.(r);
                 return (
                   <Fragment key={rowId(r)}>
-                    <tr data-row={rowId(r)} className={`${fresh.current.has(rowId(r)) ? "fresh" : ""} ${rowClass?.(r) ?? ""} ${sub ? "has-note" : ""} ${click ? "cursor-pointer" : ""}`} title={rowTitle?.(r)} onClick={click}>
-                      {lay((c) => <td key={c.id} className={`${c.pin ? "pin" : ""} ${c.gap ? "gap" : ""} ${c.keep ? "keep" : ""}`}><div className={`cell ${c.align === "right" ? "right num" : ""}`}>{c.cell(r, hidden)}</div></td>, <td key="spare" aria-hidden />)}
+                    <tr data-row={rowId(r)} className={`${fresh.current.has(rowId(r)) ? "fresh" : ""} ${rowClass?.(r) ?? ""} ${sub ? "has-note" : ""} ${click ? "cursor-pointer" : ""}`} title={rowTitle?.(r)} tabIndex={click ? 0 : undefined}
+                      onClick={click && ((e) => { if (!(e.target as Element).closest("button, input, label, a, select") && !window.getSelection()?.toString()) click(); })}
+                      onKeyDown={click && ((e) => { if (e.key === "Enter" && e.target === e.currentTarget) { e.preventDefault(); click(); } })}>
+                      {lay((c) => <td key={c.id} data-col={c.id} className={`${c.pin ? "pin" : ""} ${c.gap ? "gap" : ""} ${c.keep ? "keep" : ""}`}><div className={`cell ${c.align === "right" ? "right num" : ""}`}>{c.cell(r, hidden)}</div></td>, <td key="spare" aria-hidden />)}
                     </tr>
                     {sub && <tr className={`note ${rowClass?.(r) ?? ""}`}>{noteAt > 0 && <td colSpan={noteAt} />}<td colSpan={span - noteAt} className="keep">{sub}</td></tr>}
                   </Fragment>
@@ -306,7 +321,7 @@ export default function DataGrid<T>({ id, rows, cols, rowId, rowClass, onRowClic
         </tbody>
         {foot && shown.length > 0 && (
           <tfoot>
-            <tr>{lay((c) => <td key={c.id} className={c.pin ? "pin" : ""}><div className={`cell ${c.align === "right" ? "right num" : ""}`}>{foot[c.id]}</div></td>, <td key="spare" aria-hidden />)}</tr>
+            <tr>{lay((c) => <td key={c.id} data-col={c.id} className={c.pin ? "pin" : ""}><div className={`cell ${c.align === "right" ? "right num" : ""}`}>{foot[c.id]}</div></td>, <td key="spare" aria-hidden />)}</tr>
           </tfoot>
         )}
       </table>
@@ -338,11 +353,10 @@ function FilterMenu<T>({ column, head, rows, value }: { column: Column<T>; head:
   useEffect(() => {
     if (!at) return;
     const down = (e: MouseEvent) => { const t = e.target as Node; if (!menu.current?.contains(t) && !btn.current?.contains(t)) setAt(null); };
-    const key = (e: KeyboardEvent) => e.key === "Escape" && setAt(null);
     document.addEventListener("mousedown", down);
-    window.addEventListener("keydown", key);
-    return () => { document.removeEventListener("mousedown", down); window.removeEventListener("keydown", key); };
+    return () => document.removeEventListener("mousedown", down);
   }, [at]);
+  useEscape(() => setAt(null), !!at);
   // keep the menu inside the window
   useLayoutEffect(() => {
     const el = menu.current;

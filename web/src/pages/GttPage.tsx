@@ -2,6 +2,8 @@ import { useEffect, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, asError, expiryShort, inr, isDeriv, niceName, num, PRODUCT, type ApiError, type Gtt, type Instr, type Position } from "../api";
 import { useApp } from "../store";
+import { useShown } from "../screen";
+import { want } from "../watch";
 import { useBook } from "../hooks";
 import { useLtp } from "../ticks";
 import { ConfirmDialog } from "../components/Dialogs";
@@ -17,7 +19,7 @@ export default function GttPage() {
   const { loggedIn, good, fail } = useApp();
   const qc = useQueryClient();
   const book = useBook();
-  const q = useQuery({ queryKey: ["gtt"], queryFn: api.gtt, enabled: loggedIn, refetchInterval: 5000, retry: false });
+  const q = useQuery({ queryKey: ["gtt"], queryFn: api.gtt, subscribed: useShown(), enabled: loggedIn, refetchInterval: 5000, retry: false });
   useEffect(() => { if (q.error) fail(q.error); }, [q.error]); // eslint-disable-line
   const [form, setForm] = useState<Gtt | "new" | null>(null);
   const [drop, setDrop] = useState<Gtt | null>(null);
@@ -107,7 +109,7 @@ function GttDialog({ rule, positions, onClose }: { rule: Gtt | null; positions: 
       ? pos ? { exchange: pos.exchange, token: pos.token, symbol: pos.symbol, side: pos.net > 0 ? "SELL" : "BUY", product: pos.product, ltp: pos.ltp, lot: pos._lot ?? 1 } : null
       : inst ? { exchange: inst.exchange, token: inst.token, symbol: inst.symbol, side, product: isDeriv(inst.exchange) ? "CARRYFORWARD" : shareProduct, ltp: 0, lot: inst.lot } : null;
 
-  useEffect(() => { if (target) api.watch([{ exchange: target.exchange, token: target.token }]).catch(() => {}); }, [target?.exchange, target?.token]); // eslint-disable-line
+  useEffect(() => { if (target) want("gtt", [{ exchange: target.exchange, token: target.token }]); }, [target?.exchange, target?.token]); // eslint-disable-line
   const ltp = useLtp(target?.exchange, target?.token) ?? target?.ltp ?? 0;
   const units = qty || (!rule && source === "pos" && pos ? String(Math.abs(pos.net)) : "");
 

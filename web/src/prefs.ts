@@ -20,8 +20,9 @@ export const CHOICES = {
   product: [["chip", "Chip"], ["text", "Text"]],
   flash: [["text", "Digits"], ["cell", "Whole cell"], ["off", "Off"]],
   // text
-  font: [["inter", "Inter"], ["opensans", "Open Sans"], ["roboto", "Roboto"], ["plex", "IBM Plex"], ["source", "Source Sans"], ["system", "Segoe"]],
-  digits: [["same", "Same as text"], ["plex", "Plex Mono"], ["jetbrains", "JetBrains"], ["roboto", "Roboto Mono"]],
+  font: [["inter", "Inter"], ["opensans", "Open Sans"], ["roboto", "Roboto"], ["plex", "IBM Plex"], ["source", "Source Sans"], ["system", "Segoe UI"],
+    ["variable", "Segoe Variable"], ["bahnschrift", "Bahnschrift"], ["calibri", "Calibri"], ["verdana", "Verdana"], ["tahoma", "Tahoma"], ["trebuchet", "Trebuchet"], ["arial", "Arial"]],
+  digits: [["same", "Same as text"], ["plex", "Plex Mono"], ["jetbrains", "JetBrains"], ["roboto", "Roboto Mono"], ["cascadia", "Cascadia Mono"], ["consolas", "Consolas"], ["courier", "Courier New"]],
   size: [["xsmall", "85%"], ["small", "92%"], ["normal", "100%"], ["large", "112%"], ["xlarge", "125%"], ["huge", "140%"]],
   weight: [["regular", "Regular"], ["medium", "Medium"], ["semibold", "Semibold"]],
   // layout
@@ -32,6 +33,7 @@ export const CHOICES = {
   feeds: [["show", "Show"], ["hide", "Hide"]],
   statusbar: [["show", "Show"], ["hide", "Hide"]],
   motion: [["on", "On"], ["off", "Off"]],
+  cursor: [["app", "Executor"], ["system", "Arrow"], ["mac", "Black"], ["web", "Web"]],
 } as const;
 
 export type Prefs = { -readonly [K in keyof typeof CHOICES]: (typeof CHOICES)[K][number][0] };
@@ -41,7 +43,13 @@ export const START: Prefs = {
   theme: "graphite", accent: "blue", legs: "blue-red", pnl: "green-red", tint: "soft", contrast: "normal",
   rows: "roomy", cell: "std", space: "normal", lines: "both", stripes: "off", header: "plain", side: "block", product: "chip", flash: "text",
   font: "inter", digits: "same", size: "normal", weight: "regular",
-  gap: "small", corners: "square", rail: "labels", cash: "show", feeds: "show", statusbar: "show", motion: "on",
+  gap: "small", corners: "square", rail: "labels", cash: "show", feeds: "show", statusbar: "show", motion: "on", cursor: "app",
+};
+
+/** fonts that come with Windows rather than with the app: offered only where the computer has them */
+export const NEEDS: Record<string, string> = {
+  variable: "Segoe UI Variable Text", bahnschrift: "Bahnschrift", calibri: "Calibri", verdana: "Verdana", tahoma: "Tahoma",
+  trebuchet: "Trebuchet MS", arial: "Arial", system: "Segoe UI", cascadia: "Cascadia Mono", consolas: "Consolas", courier: "Courier New",
 };
 
 /** ready-made set-ups; each starts from the usual settings */

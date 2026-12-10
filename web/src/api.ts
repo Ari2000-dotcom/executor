@@ -18,7 +18,7 @@ export const addr = (path: string, account = getAccount()): string =>
   account === "main" || GLOBAL.some((g) => path.startsWith(g)) ? path : `/a/${encodeURIComponent(account)}${path}`;
 
 export async function call<T>(path: string, body?: unknown, account?: string): Promise<T> {
-  // Fake data for screen checks. Only the dev server (npm run dev) can reach this; the built page never does.
+  // Fake data for screen checks. Only the dev server and `npm run demo` can reach this; the real build never does.
   if (import.meta.env.DEV && location.search.includes("demo")) return (await import("./demo")).demoCall(path, body, account ?? getAccount()) as Promise<T>;
   let r: Response;
   try {
@@ -184,6 +184,14 @@ const MON = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT
 export const expiryKey = (e?: string) => {
   const m = /^(\d{2})([A-Z]{3})(\d{4})$/.exec(e ?? "");
   return m ? +m[3] * 10000 + (MON.indexOf(m[2]) + 1) * 100 + +m[1] : 0;
+};
+/** whole days from today in India to "08DEC2026": 0 on expiry day, null when unknown or past */
+export const daysLeft = (e?: string, now = Date.now()) => {
+  const k = expiryKey(e);
+  if (!k) return null;
+  const t = new Date(now + 5.5 * 3600_000);
+  const days = Math.round((Date.UTC(Math.floor(k / 10000), (Math.floor(k / 100) % 100) - 1, k % 100) - Date.UTC(t.getUTCFullYear(), t.getUTCMonth(), t.getUTCDate())) / 86_400_000);
+  return days >= 0 ? days : null;
 };
 /** "08DEC2026" -> "08 Dec 26" */
 export const expiryShort = (e?: string) => {

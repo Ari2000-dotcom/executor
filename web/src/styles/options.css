@@ -135,3 +135,125 @@
 .bulk-list .who span { font-size: 11px; color: var(--muted); }
 .bulk-list .what { display: grid; gap: 2px; }
 @media (max-width: 1000px) { .acct-rail { width: 180px; } .scope > button { padding: 0 6px; } }
+
+/* the font drop-down in Appearance */
+.font-pick { display: flex; width: 100%; height: 34px; align-items: center; gap: 8px; border: 1px solid var(--line-strong); border-radius: 3px; background: var(--raised); padding: 0 10px; text-align: left; }
+.font-pick:hover, .font-pick[aria-expanded="true"] { border-color: var(--focus); }
+.font-list { position: absolute; left: 0; right: 0; top: calc(100% + 3px); z-index: 20; max-height: 264px; overflow-y: auto; padding: 3px; border-color: var(--line-strong) !important; box-shadow: var(--shadow); }
+.font-list button { display: flex; width: 100%; height: 30px; align-items: center; gap: 8px; border-radius: 3px; padding: 0 8px; text-align: left; }
+.font-list button:hover, .font-list button:focus-visible { background: var(--hover); }
+.font-list button[aria-selected="true"] { background: color-mix(in srgb, var(--focus) 18%, var(--panel)); }
+
+/* recently picked contracts, under the search box */
+.recents { display: flex; flex-wrap: wrap; gap: 1px; margin-top: 4px; }
+.recents > button { border: 1px solid var(--line-strong); background: var(--panel); padding: 2px 8px; font-size: 12px; }
+.recents > button:hover { background: var(--hover); }
+.recents > button[aria-pressed="true"] { box-shadow: inset 0 -2px 0 var(--focus); background: var(--raised); }
+
+/* one-click lot sizes under the Lots box */
+.quick-lots { display: grid; grid-template-columns: repeat(4, 1fr); gap: 1px; margin-top: 3px; }
+.quick-lots > button { border: 1px solid var(--line-strong); height: 20px; font-size: 11px; font-variant-numeric: tabular-nums; color: var(--muted); }
+.quick-lots > button:hover { background: var(--hover); color: var(--bright); }
+.quick-lots > button[aria-pressed="true"] { box-shadow: inset 0 -2px 0 var(--focus); background: var(--raised); color: var(--bright); }
+
+/* Hide money: blurred, so the layout does not move and nothing can be read off a shared screen */
+:root[data-private="on"] :is(.money, .money-line b, .cash-chip .num, .figure .num, .ledger dd, .acct-foot b, .acct-name.num, td[data-col="mtm"] .cell, td[data-col="value"] .cell, td[data-col="pnl"] .cell) { filter: blur(6px); user-select: none; }
+
+/* trade screen: the ticket, and beside it what you hold in that contract. Stacked when there is no room for both. */
+.trade-grid { display: grid; grid-template-columns: minmax(0, 460px); justify-content: center; align-content: start; gap: 8px; width: 100%; padding: 16px 12px calc(16px + var(--sq-h, 0px)); container-type: inline-size; }
+.trade-side { display: flex; min-width: 0; flex-direction: column; gap: 8px; }
+.trade-side:empty { display: none; }
+@media (min-width: 1080px) { .trade-grid { grid-template-columns: 460px minmax(0, 380px); } }
+.side-figures { display: grid; grid-template-columns: repeat(4, 1fr); border-bottom: 1px solid var(--line); }
+.side-figures > div { min-width: 0; border-right: 1px solid var(--line); padding: 5px 10px 6px; }
+.side-figures > div:last-child { border-right: 0; }
+.side-figures dt { font-size: 11px; color: var(--muted); }
+.side-figures dd { overflow: hidden; text-overflow: ellipsis; font-size: 14px; font-weight: 600; color: var(--bright); }
+.side-figures dd.text-up { color: var(--up); }
+.side-figures dd.text-down { color: var(--down); }
+.kbd { border: 1px solid var(--line-strong); border-bottom-width: 2px; border-radius: 3px; padding: 0 6px; font-family: var(--font-num); font-size: 12px; color: var(--bright); }
+
+.trade-grid.alone { grid-template-columns: minmax(0, 460px); }
+.side-toggle { display: inline-flex; align-self: flex-end; align-items: center; gap: 5px; border: 1px solid var(--line-strong); background: var(--panel); height: 24px; padding: 0 9px; font-size: 12px; color: var(--muted); }
+.side-toggle:hover { background: var(--hover); color: var(--bright); }
+.ticket-close { display: flex; width: 24px; height: 24px; flex: none; align-items: center; justify-content: center; border-radius: 2px; color: var(--on-fill, #fff); opacity: 0.8; }
+.ticket-close:hover { background: rgb(0 0 0 / 0.25); opacity: 1; }
+
+/* the MTM figure is a button: the day behind it */
+.day-chip { display: flex; }
+.day-chip:hover .figure { border-color: var(--focus); }
+.day-chip.hit .figure { border-color: var(--down); box-shadow: inset 0 -2px 0 var(--down); }
+/* what is at risk, above the send button */
+.ticket-risk { display: flex; justify-content: space-between; gap: 10px; border-top: 1px solid var(--line); padding-top: 7px; font-size: 12px; }
+/* totals by underlying */
+.under-strip { display: flex; flex-wrap: wrap; border-bottom: 1px solid var(--line); }
+.under-strip > button { display: inline-flex; align-items: baseline; gap: 8px; border-right: 1px solid var(--line); padding: 4px 12px; font-size: 12px; }
+.under-strip > button:hover { background: var(--hover); }
+.under-strip > button[aria-pressed="true"] { background: var(--raised); box-shadow: inset 0 -2px 0 var(--focus); }
+.side-figures.two { grid-template-columns: repeat(2, 1fr); }
+.side-figures.two > div:nth-child(even) { border-right: 0; }
+.side-figures.two > div:nth-child(-n + 2) { border-bottom: 1px solid var(--line); }
+
+/* the order detail pop-up */
+.grid-t tbody tr[tabindex]:focus-visible { outline: 1px solid var(--focus); outline-offset: -1px; }
+.od { display: flex; flex-direction: column; gap: 8px; margin: -4px; white-space: normal; }
+.od-head { display: flex; align-items: center; gap: 10px; }
+.od-block { border: 1px solid var(--line); }
+.od-block > header { display: flex; min-height: 32px; flex-wrap: wrap; align-items: center; gap: 4px 8px; border-bottom: 1px solid var(--line); background: var(--raised); padding: 3px 10px; font-size: 12px; }
+.od-block h3 { font-weight: 600; color: var(--bright); }
+.od-state { border-left: 2px solid var(--line-hover, var(--line-strong)); padding-left: 6px; color: var(--muted); font-weight: 600; }
+.od-state.open { border-color: var(--focus); color: var(--bright); }
+.od-figures { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; }
+.od-figures + .od-figures { border-top: 1px solid var(--line); }
+.od-figures > div { min-width: 0; border-right: 1px solid var(--line); padding: 5px 10px 6px; }
+.od-figures > div:last-child { border-right: 0; }
+.od-figures dt { font-size: 11px; color: var(--muted); }
+.od-figures dd { font-size: 13px; font-weight: 600; color: var(--bright); }
+.od-figures dd.od-big { font-size: 17px; }
+.od-figures dd.text-up { color: var(--up); }
+.od-figures dd.text-down { color: var(--down); }
+.od-note { border-top: 1px solid var(--line); padding: 5px 10px; font-size: 12px; }
+.od-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.od-table th { position: sticky; top: 0; border-bottom: 1px solid var(--line); background: var(--panel); padding: 3px 10px; text-align: left; font-weight: 500; color: var(--muted); }
+.od-table td { border-bottom: 1px solid var(--line); padding: 3px 10px; white-space: nowrap; }
+.od-table .r { text-align: right; }
+.od-table tr.this td { background: color-mix(in srgb, var(--focus) 16%, var(--panel)); }
+
+/* premium calculation on the ticket */
+.premium { border: 1px solid var(--line-strong); }
+.premium-total { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; padding: 6px 10px 0; font-size: 12px; }
+.premium-total b { font-size: 20px; font-weight: 700; color: var(--bright); }
+.premium-sum { display: flex; justify-content: space-between; gap: 10px; padding: 0 10px 6px; font-size: 11px; color: var(--muted); }
+.premium dl { display: grid; grid-template-columns: repeat(3, 1fr); border-top: 1px solid var(--line); }
+.premium dl > div { min-width: 0; border-right: 1px solid var(--line); padding: 4px 10px 5px; }
+.premium dl > div:last-child { border-right: 0; }
+.premium dt { font-size: 11px; color: var(--muted); }
+.premium dd { overflow-wrap: anywhere; font-size: 12px; font-weight: 600; color: var(--bright); }
+.premium dd.text-up { color: var(--up); }
+.premium dd.text-down { color: var(--down); }
+
+/* premium: the amount, then a tiny Cr or Dr in a column of its own so a list reads straight down */
+.prem { display: inline-flex; align-items: baseline; gap: 3px; white-space: nowrap; font-weight: 400; }
+.prem-amount { color: var(--text); }
+.prem-way { width: 17px; text-align: left; font-family: var(--font-ui); font-size: 11.5px; font-weight: 400; letter-spacing: 0.02em; opacity: 0.85; }
+.prem-way.in { color: var(--sell); }
+.prem-way.out { color: var(--buy); }
+
+/* days left to an expiry */
+.days { margin-left: 7px; font-size: 11px; color: var(--faint); }
+.days.soon { color: var(--warn-ink); font-weight: 600; }
+header .days { color: inherit; opacity: 0.85; }
+header .days.soon { opacity: 1; }
+
+/* payoff chart */
+.payoff { border: 1px solid var(--line); }
+.payoff figcaption { border-bottom: 1px solid var(--line); padding: 5px 10px; font-size: 12px; color: var(--muted); }
+.payoff figcaption b { color: var(--bright); }
+.payoff figcaption b.text-up { color: var(--up); }
+.payoff figcaption b.text-down { color: var(--down); }
+.payoff svg { display: block; width: 100%; height: auto; touch-action: none; }
+.payoff-text { fill: var(--muted); font-family: var(--font-num); font-size: 11px; }
+.payoff-text.strong { fill: var(--bright); font-weight: 600; }
+.filter-btn:disabled { opacity: 0.45; }
+.od-text { display: block; width: 100%; resize: vertical; border: 0; background: var(--field); padding: 8px 10px; font-size: 13px; color: var(--bright); outline: none; }
+.od-text:focus { box-shadow: inset 0 0 0 1px var(--focus); }

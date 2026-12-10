@@ -1,6 +1,9 @@
 import { useMemo, useRef, type ReactNode } from "react";
 import { ArrowLeftRight, LogOut, ShieldPlus } from "lucide-react";
-import { dash, expiryKey, expiryShort, niceName, posId, sgn, units, type Issue, type Position } from "../api";
+import { dash, expiryKey, expiryShort, niceName, posId, sgn, units, type Issue, type Position, inr } from "../api";
+import { breakeven, optionOf, premiumOf } from "../premium";
+import PremiumFigure from "./PremiumFigure";
+import DaysLeft from "./DaysLeft";
 import { useBook } from "../hooks";
 import Flag from "./Flag";
 import { getLtp, useLtp, useTickVersion } from "../ticks";
@@ -13,7 +16,7 @@ import type { GroupBy } from "./Filters";
 import { instrumentKey, Name } from "./InstrumentCell";
 import { SideTag } from "./ui";
 
-export type PositionHandlers = { addSl: (p: Position) => void; exit: (p: Position) => void; convert: (p: Position) => void };
+export type PositionHandlers = { addSl: (p: Position) => void; exit: (p: Position) => void; convert: (p: Position) => void; view: (p: Position) => void };
 
 /** Booked profit or loss plus the open quantity at the latest streamed price. */
 export const livePnl = (p: Position) => {
@@ -22,6 +25,8 @@ export const livePnl = (p: Position) => {
 };
 // change against the average price, signed so that it matches the P&L (a short gains when the price falls)
 const change = (p: Position, live?: number) => (p.open && live && p.avg ? ((p.net > 0 ? live - p.avg : p.avg - live) / p.avg) * 100 : null);
+const premiumValue = (p: Position) => (p.open && optionOf(p.symbol, p._strike) ? -p.net * p.avg : 0);
+const beOf = (p: Position) => { const o = p.open && p.avg ? optionOf(p.symbol, p._strike) : null; return o ? breakeven(o, p.avg) : null; };
 const tone = (n: number) => (n > 0 ? "text-up" : n < 0 ? "text-down" : "text-muted");
 const dashCell = <span className="text-muted">-</span>;
 
@@ -73,10 +78,15 @@ function columns(on: { current: PositionHandlers }, extra: { current: Picks }): 
       const lost = [hidden.has("expiry") ? expiryShort(p._expiry).slice(0, 6) : "", hidden.has("product") ? productWord(p.product) : ""].filter(Boolean).join(" · ");
       return <><Name row={p} />{lost && <span className="text-[11px] text-muted">{lost}</span>}{bad && <Flag level={bad.level} title={`${bad.title}\n${bad.detail}`} />}</>;
     } },
-    { id: "expiry", head: "Expiry", size: 78, drop: 4, align: "right", value: (p) => (p._expiry ? expiryKey(p._expiry) : 0), cell: (p) => <span className="text-muted">{expiryShort(p._expiry) || "-"}</span> },
+    { id: "expiry", head: "Expiry", size: 112, drop: 4, align: "right", value: (p) => (p._expiry ? expiryKey(p._expiry) : 0), cell: (p) => <span className="whitespace-nowrap text-muted">{expiryShort(p._expiry) || "-"}<DaysLeft expiry={p._expiry} /></span> },
     { id: "qty", head: "Qty", size: 78, align: "right", value: (p) => p.net, filter: "range",
       cell: (p) => <span className={!p.open ? "text-muted" : p.net > 0 ? "text-buy" : "text-sell"}>{p.net > 0 ? "+" : ""}{units(p.net)}</span> },
     { id: "avg", head: "Avg", size: 96, drop: 2, align: "right", value: (p) => p.avg, cell: (p) => dash(p.avg) },
+    { id: "premium", head: "Premium", size: 116, drop: 2.5, align: "right", value: premiumValue, cell: (p) => {
+      if (!p.open || !p.avg || !optionOf(p.symbol, p._strike)) return dashCell;
+      return <PremiumFigure value={-p.net * p.avg} title={`${p.net < 0 ? "Credit received" : "Premium paid"}: ${inr(p.avg)} × ${Math.abs(p.net)} qty`} />;
+    } },
+    { id: "be", head: "Breakeven", size: 94, drop: 1.5, align: "right", value: (p) => beOf(p) ?? 0, cell: (p) => { const v = beOf(p); return v === null ? dashCell : <span title="Where this leg neither makes nor loses at expiry">{inr(v)}</span>; } },
     { id: "ltp", head: "LTP", size: 86, align: "right", value: (p) => getLtp(p.exchange, p.token) ?? p.ltp, cell: (p) => <Ltp p={p} /> },
     { id: "mtm", head: "MTM", size: 156, align: "right", value: livePnl, filter: "range", cell: (p) => <Mtm p={p} /> },
     { id: "chg", head: "Chg %", size: 72, drop: 1, align: "right", value: (p) => change(p, getLtp(p.exchange, p.token) ?? p.ltp) ?? 0, cell: (p) => <Chg p={p} /> },
@@ -133,6 +143,7 @@ export default function PositionsTable({ id, rows, d, group = "none", on, empty,
   const sum = (rs: Position[]) => rs.reduce((s, p) => s + livePnl(p), 0);
   return (
     <DataGrid id={id} rows={rows} cols={cols} density={d} empty={empty}
+      onRowClick={(p) => () => on.view(p)}
       rowId={posId}
       rowClass={(p) => `${!p.open ? "closed" : p.net > 0 ? "leg-buy" : "leg-sell"} ${going.get(posId(p)) === "exit" ? "closing" : ""}`}
       rowTitle={(p) => [p.symbol, p.buyqty > 0 ? `Bought ${p.buyqty} @ ${dash(p.buyavg)}` : "", p.sellqty > 0 ? `Sold ${p.sellqty} @ ${dash(p.sellavg)}` : ""].filter(Boolean).join("  ·  ")}
@@ -142,13 +153,14 @@ export default function PositionsTable({ id, rows, d, group = "none", on, empty,
           <span>{niceName(rs[0])}<span className="ml-2 font-normal text-muted">{expiryShort(rs[0]._expiry)}</span></span>
           <span className="font-normal text-muted">{new Set(rs.map((p) => p._acct?.id)).size} account{new Set(rs.map((p) => p._acct?.id)).size > 1 ? "s" : ""}</span>
           <span className="font-normal text-muted">net <b className="num text-bright">{units(rs.reduce((n, p) => n + p.net, 0))}</b></span>
-          <span className={`num ${tone(sum(rs))}`}>{sgn(sum(rs))}</span>
+          <span className={`num money ${tone(sum(rs))}`}>{sgn(sum(rs))}</span>
         </>
-      ) : <>{group === "expiry" ? expiryShort(key) : key}{group === "account" && <span className="num ml-2 font-normal text-muted">{rs[0]._acct?.client}</span>}<span className="ml-3 font-normal text-muted">{rs.filter((p) => p.open).length} open</span><span className={`num ml-4 ${tone(sum(rs))}`}>{sgn(sum(rs))}</span></>}
+      ) : <>{group === "expiry" ? expiryShort(key) : key}{group === "account" && <span className="num ml-2 font-normal text-muted">{rs[0]._acct?.client}</span>}<span className="ml-3 font-normal text-muted">{rs.filter((p) => p.open).length} open</span><span className={`num money ml-4 ${tone(sum(rs))}`}>{sgn(sum(rs))}</span></>}
       footer={(rs) => ({
         instrument: <span title="Adds up the rows shown here">{totalName}</span>,
         qty: <span className="font-normal text-muted">{rs.filter((p) => p.open).length} open</span>,
         mtm: <span className={tone(sum(rs))}>{sgn(sum(rs))}</span>,
+        premium: premiumOf(rs).count > 0 ? <PremiumFigure value={premiumOf(rs).net} title="Net of premium received and paid" /> : null,
       })} />
   );
 }

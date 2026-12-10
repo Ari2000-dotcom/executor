@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { useApp } from "../store";
+import { useShown } from "../screen";
 import { useAccounts, useBook } from "../hooks";
 import { useAllBooks, useMulti } from "../multi";
 import { useOrderActions } from "../components/OrderActions";
@@ -11,9 +12,9 @@ import { Empty } from "../components/ui";
 
 const PAGE = "page mx-auto flex h-full max-w-[2000px] p-1.5";
 
-export default function PositionsPage({ shown }: { shown: boolean }) {
+export default function PositionsPage() {
   const accounts = useAccounts().data ?? [];
-  return useMulti().all && accounts.length > 1 ? <Several shown={shown} /> : <One />;
+  return useMulti().all && accounts.length > 1 ? <Several /> : <One />;
 }
 
 function One() {
@@ -31,7 +32,8 @@ function One() {
   );
 }
 
-function Several({ shown }: { shown: boolean }) {
+function Several() {
+  const shown = useShown();
   const accounts = useAccounts().data ?? [];
   const all = useAllBooks(accounts, shown);
   const acts = useOrderActions(all.positions);

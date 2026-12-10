@@ -10,7 +10,11 @@ export function useBox<T extends HTMLElement>() {
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
-    const ro = new ResizeObserver(([e]) => setS({ w: Math.floor(e.contentRect.width), h: Math.floor(e.contentRect.height) }));
+    // a hidden element measures nothing: keep the last real size, and do not redraw for the same one
+    const ro = new ResizeObserver(([e]) => {
+      const w = Math.floor(e.contentRect.width), h = Math.floor(e.contentRect.height);
+      if (w || h) setS((old) => (old.w === w && old.h === h ? old : { w, h }));
+    });
     ro.observe(el);
     return () => ro.disconnect();
   }, []);

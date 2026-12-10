@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from "react";
+import { memo, startTransition, useCallback, useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { ArrowUpDown, Bell, Briefcase, LayoutDashboard, ListOrdered, LogIn, LogOut, Banknote, CircleCheck, CircleMinus, RefreshCw, Target, Users, Wallet, type LucideIcon } from "lucide-react";
+import { ArrowUpDown, Briefcase, LayoutDashboard, ListOrdered, LogIn, LogOut, Banknote, CircleCheck, CircleMinus, RefreshCw, Target, Users, Wallet, type LucideIcon } from "lucide-react";
 import { api, asError, getAccount, inr, type Issue } from "./api";
 import { useApp } from "./store";
 import { useAccounts, useBook, useFunds, useSquareOff } from "./hooks";
+import { Screen } from "./screen";
 import SquareOffAlert from "./components/SquareOffAlert";
 import TradePage from "./pages/TradePage";
 import DeskPage from "./pages/DeskPage";
@@ -13,14 +14,23 @@ import AccountPage from "./pages/AccountPage";
 import AccountsPage from "./pages/AccountsPage";
 import GttPage from "./pages/GttPage";
 import Toasts from "./components/Toasts";
+import NotificationCenter from "./components/NotificationCenter";
+import PrivacySwitch from "./components/PrivacySwitch";
+import { useRiskLog } from "./riskLog";
 import Tooltips from "./components/Tooltips";
 import { LoginDialog } from "./components/Dialogs";
 import Clock from "./components/Clock";
+import Shortcuts from "./components/Shortcuts";
+import IndexStrip from "./components/IndexStrip";
 import DisplayMenu from "./components/DisplayMenu";
 import AccountSwitcher from "./components/AccountSwitcher";
 import Alerts from "./components/Alerts";
 import Logo from "./components/Logo";
-import { LiveMtm } from "./components/Mtm";
+import DayPanel from "./components/DayPanel";
+
+// A switch of screen must not redraw the others, so each is redrawn only for what it listens to itself.
+const Trade = memo(TradePage), Desk = memo(DeskPage), Orders = memo(OrdersPage), Positions = memo(PositionsPage),
+  Gtt = memo(GttPage), Account = memo(AccountPage), Accounts = memo(AccountsPage);
 
 type Page = "trade" | "desk" | "orders" | "positions" | "gtt" | "account" | "accounts";
 const KEY = "ex-page";
@@ -37,7 +47,7 @@ function Feed({ on, ok, label, tip }: { on: boolean; ok: boolean; label: string;
 }
 
 export default function App() {
-  const { loggedIn, session, live, feedLive, logs, fail, log, refresh } = useApp();
+  const { loggedIn, session, live, feedLive, fail, refresh } = useApp();
   const qc = useQueryClient();
   const [page, setPage] = useState<Page>(() => {
     const saved = localStorage.getItem(KEY) as Page;
@@ -45,8 +55,12 @@ export default function App() {
   });
   const [visited, setVisited] = useState<Page[]>([page]);
   const [login, setLogin] = useState(false);
-  const [feed, setFeed] = useState(false);
-  const feedBox = useRef<HTMLDivElement>(null);
+  const askLogin = useCallback(() => setLogin(true), []);
+  // The four trading screens are built quietly after start, so even the first visit is immediate.
+  useEffect(() => {
+    const t = window.setTimeout(() => startTransition(() => setVisited((v) => [...new Set<Page>([...v, "trade", "desk", "orders", "positions"])])), 600);
+    return () => clearTimeout(t);
+  }, []);
   const book = useBook(), funds = useFunds();
   const accts = useAccounts().data ?? [];
   const squareOff = useSquareOff();
@@ -54,15 +68,27 @@ export default function App() {
   const active = getAccount();
 
   const go = (p: Page) => { setPage(p); setVisited((v) => (v.includes(p) ? v : [...v, p])); localStorage.setItem(KEY, p); };
+  useRiskLog(book.data?.issues, squareOff.data);
+
+  // 1 to 7 change screen and / finds an instrument. Never while typing, nor with a dialog or side panel open.
   useEffect(() => {
-    const h = (e: MouseEvent) => { if (feedBox.current && !feedBox.current.contains(e.target as Node)) setFeed(false); };
-    document.addEventListener("mousedown", h);
-    return () => document.removeEventListener("mousedown", h);
+    const key = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.altKey || e.metaKey || e.repeat) return;
+      const t = e.target as HTMLElement;
+      if (t.closest("input, textarea, select, [contenteditable]") || [...document.querySelectorAll('[role="dialog"]')].some((d) => !d.closest(".screen.off"))) return;
+      const to = (["trade", "desk", "orders", "positions", "gtt", "account", "accounts"] as const)[Number(e.key) - 1];
+      if (to) { e.preventDefault(); go(to); }
+      else if (e.key === "/") {
+        e.preventDefault(); go("trade");
+        window.setTimeout(() => document.querySelector<HTMLInputElement>('input[aria-label="Search instrument"]')?.focus(), 30);
+      }
+    };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
   }, []);
 
   const openOrders = (book.data?.orders ?? []).filter((o) => o._open).length;
   const openPos = (book.data?.positions ?? []).filter((p) => p.open).length;
-  const errs = logs.filter((l) => l.level === "error").length;
 
   // an alert takes you to what it is about: the position's row, or the order book
   const showIssue = (i: Issue) => {
@@ -113,30 +139,13 @@ export default function App() {
             <Feed on={loggedIn} ok={feedLive} label="Prices" tip="Live prices from Angel One" />
           </span>
         </div>
-        {loggedIn && book.data && book.data.positions.length > 0 && <div className="flex items-center px-2"><LiveMtm positions={book.data.positions} /></div>}
+        {loggedIn && book.data && book.data.positions.length > 0 && <div className="flex items-center px-2"><DayPanel positions={book.data.positions} /></div>}
 
         <div className="flex items-center gap-1.5">
           <Alerts issues={book.data?.issues ?? []} onShow={showIssue} />
+          <PrivacySwitch />
           <DisplayMenu />
-          <div className="relative flex items-center" ref={feedBox}>
-            <button type="button" className="icon-btn relative" onClick={() => setFeed((x) => !x)} title={errs ? `Activity: ${errs} error${errs > 1 ? "s" : ""}` : "Activity"} aria-label="Activity">
-              <Bell size={15} aria-hidden />{errs > 0 && <span className="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-down" />}
-            </button>
-            {feed && (
-              <div className="pop panel absolute right-0 top-full z-30 mt-1 w-[460px] max-w-[92vw] whitespace-normal !border-line-strong shadow-pop">
-                <div className="panel-head"><span className="sect">Activity</span></div>
-                <div className="max-h-[360px] space-y-1.5 overflow-y-auto p-3">
-                  {logs.length === 0 && <div className="py-6 text-center text-[13px] text-muted">Nothing yet.</div>}
-                  {logs.map((l) => (
-                    <div key={l.id} className="flex gap-2 text-xs">
-                      <span className="num w-[64px] shrink-0 text-muted">{l.t}</span>
-                      <span className={l.level === "error" ? "text-down" : l.level === "ok" ? "text-up" : l.level === "warn" ? "text-warn-ink" : "text-ink2"}>{l.msg}</span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-          </div>
+          <NotificationCenter />
           {loggedIn ? (
             <button type="button" className="icon-btn" onClick={logout} title={`Log out ${session?.client ?? ""}`} aria-label="Log out"><LogOut size={15} aria-hidden /></button>
           ) : (
@@ -151,31 +160,33 @@ export default function App() {
         <nav className="rail" aria-label="Pages">
           <span className="rail-mark" aria-hidden style={{ transform: `translateY(calc(var(--rail-h) * ${links.findIndex((l) => l.id === page)}))` }} />
           {links.map((l) => (
-            <button key={l.id} type="button" title={l.tip} onClick={() => go(l.id)} aria-current={page === l.id ? "page" : undefined} className={page === l.id ? "on" : ""}>
+            <button key={l.id} type="button" title={`${l.tip}\nKey ${links.indexOf(l) + 1}${l.id === "trade" ? " · / to search" : ""}`} onPointerDown={(e) => e.button === 0 && go(l.id)} onClick={() => go(l.id)} aria-current={page === l.id ? "page" : undefined} className={page === l.id ? "on" : ""}>
               <l.icon size={18} aria-hidden />
               <span className="rail-label">{l.label}</span>
               {l.badge && <span className={`count ${l.id === "orders" ? "warn" : l.id === "accounts" ? "quiet" : ""}`}>{l.badge}</span>}
             </button>
           ))}
         </nav>
-        <main className="min-h-0 min-w-0 flex-1 overflow-hidden">
-          {visited.includes("trade") && <div className="h-full overflow-y-auto" hidden={page !== "trade"}><TradePage onLogin={() => setLogin(true)} /></div>}
-          {visited.includes("desk") && <div className="h-full" hidden={page !== "desk"}><DeskPage /></div>}
-          {visited.includes("orders") && <div className="h-full" hidden={page !== "orders"}><OrdersPage shown={page === "orders"} /></div>}
-          {visited.includes("positions") && <div className="h-full" hidden={page !== "positions"}><PositionsPage shown={page === "positions"} /></div>}
-          {visited.includes("gtt") && <div className="h-full" hidden={page !== "gtt"}><GttPage /></div>}
-          {visited.includes("account") && <div className="h-full overflow-y-auto" hidden={page !== "account"}><AccountPage /></div>}
-          {visited.includes("accounts") && <div className="h-full overflow-y-auto" hidden={page !== "accounts"}><AccountsPage /></div>}
+        <main className="relative min-h-0 min-w-0 flex-1 overflow-hidden">
+          {visited.includes("trade") && <Screen on={page === "trade"} className="overflow-y-auto"><Trade onLogin={askLogin} /></Screen>}
+          {visited.includes("desk") && <Screen on={page === "desk"}><Desk /></Screen>}
+          {visited.includes("orders") && <Screen on={page === "orders"}><Orders /></Screen>}
+          {visited.includes("positions") && <Screen on={page === "positions"}><Positions /></Screen>}
+          {visited.includes("gtt") && <Screen on={page === "gtt"}><Gtt /></Screen>}
+          {visited.includes("account") && <Screen on={page === "account"} className="overflow-y-auto"><Account /></Screen>}
+          {visited.includes("accounts") && <Screen on={page === "accounts"} className="overflow-y-auto"><Accounts /></Screen>}
         </main>
       </div>
       <footer className="statusbar num flex h-6 shrink-0 items-center gap-4 whitespace-nowrap bg-status px-3 text-[11px] text-status-ink">
         <span>{session?.publicIp ? `Public IP ${session.publicIp}` : `Local IP ${session?.localIp ?? ""}`}</span>
         <span className="status-extra">{session ? `${session.scrips.toLocaleString("en-IN")} contracts loaded` : ""}</span>
         {flat && <span className="whitespace-nowrap text-up">All positions zero</span>}
+        <IndexStrip />
         <span className="flex-1" />
         {!session?.proxy ? <span>Orders go straight to the exchange</span>
           : session.proxy.problem ? <span className="text-down" title={session.proxy.problem}>Order proxy problem: {session.proxy.problem}</span>
           : <span className="text-up">{session.proxy.checked ? `Orders go through your proxy, from ${session.proxy.ip}` : "Checking the order proxy"}</span>}
+        <Shortcuts />
         <Clock />
       </footer>
       {login && <LoginDialog onClose={() => setLogin(false)} />}

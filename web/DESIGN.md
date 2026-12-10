@@ -17,6 +17,11 @@ on screen (put detail in a tooltip).
 - The order ticket reads top to bottom, and its button states exactly what will be sent.
 - Numbers are typed or stepped in `NumBox`. The mouse wheel never changes a value.
 
+## Notifications
+
+Everything worth knowing goes through `notify` (`src/store.tsx`) into the log (`src/notify.ts`). Pop up only what needs
+the eye now; problems stay until closed, good news leaves by itself. Every line carries its full date and time.
+
 ## Errors
 
 Always title, what happened, what to do, then Angel One's own words last. Never a bare code.

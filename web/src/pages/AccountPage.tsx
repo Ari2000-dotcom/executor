@@ -3,6 +3,9 @@ import { Coins, ReceiptText, Wallet } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { api, getAccount, inr, num, sgn } from "../api";
 import { useApp } from "../store";
+import { useShown } from "../screen";
+import DayReport from "../components/DayReport";
+import { NotebookPen } from "lucide-react";
 import { useAccounts, useFunds } from "../hooks";
 import { Empty, SideTag } from "../components/ui";
 import DataGrid, { type Col } from "../components/DataGrid";
@@ -52,8 +55,10 @@ export default function AccountPage() {
   const accounts = useAccounts().data ?? [];
   const who = accounts.find((a) => a.id === getAccount()) ?? accounts.find((a) => a.id === "main");
   const [tab, setTab] = useState<"trades" | "holdings">("trades");
-  const trades = useQuery({ queryKey: ["trades"], queryFn: api.trades, enabled: loggedIn && tab === "trades", refetchInterval: 5000, retry: false });
-  const hold = useQuery({ queryKey: ["holdings"], queryFn: api.holdings, enabled: loggedIn && tab === "holdings", refetchInterval: 15000, retry: false });
+  const [report, setReport] = useState(false);
+  const shown = useShown();
+  const trades = useQuery({ queryKey: ["trades"], queryFn: api.trades, subscribed: shown, enabled: loggedIn && tab === "trades", refetchInterval: 5000, retry: false });
+  const hold = useQuery({ queryKey: ["holdings"], queryFn: api.holdings, subscribed: shown, enabled: loggedIn && tab === "holdings", refetchInterval: 15000, retry: false });
   useEffect(() => { for (const e of [funds.error, trades.error, hold.error]) if (e) fail(e); }, [funds.error, trades.error, hold.error]); // eslint-disable-line
   const f = funds.data;
   const t = hold.data?.totalholding;
@@ -62,10 +67,13 @@ export default function AccountPage() {
 
   return (
     <div className="page flex h-full flex-col gap-1.5 overflow-y-auto p-1.5">
+      {report && <DayReport onClose={() => setReport(false)} />}
       <section className="panel shrink-0">
         <header className="pane-strip">
           <h2 className="pane-tab"><Wallet size={14} aria-hidden />Funds</h2>
           <span className="truncate text-[12px] text-muted">{who?.label ?? "Main account"}{session?.client ? ` · ${session.client}` : ""}</span>
+          <div className="flex-1" />
+          <button type="button" className="filter-btn" disabled={!loggedIn} title="Today on one page, with a note to yourself" onClick={() => setReport(true)}><NotebookPen size={13} aria-hidden />Day report</button>
         </header>
         <dl className="ledger">
           <Line label="Available cash" tip="Cash you can trade with now" value={money(f?.cash)} />
@@ -73,7 +81,7 @@ export default function AccountPage() {
           <Line label="Margin in use" value={f ? `${share.toFixed(1)}%` : "-"} />
           <Line label="Net balance" tip="Total funds with the broker" value={money(f?.net)} />
           <Line label="Day MTM" tip="Today's profit or loss" value={f ? sgn(f.m2m) : "-"} tone={f ? (f.m2m >= 0 ? "text-up" : "text-down") : ""} />
-          {f && EXTRA.map(([k, l]) => <Line key={k} label={l} value={inr(num(f.raw[k]))} />)}
+          {f && EXTRA.map(([k, l]) => <Line key={k} label={l} value={inr(num(f.raw[k]))} tone={num(f.raw[k]) === 0 ? "!text-faint" : ""} />)}
         </dl>
       </section>
 
@@ -85,7 +93,7 @@ export default function AccountPage() {
           </div>
           <div className="flex-1" />
           {tab === "holdings" && t?.totalholdingvalue !== undefined && (
-            <span className="num truncate text-[12px] text-muted">Value <b className="text-bright">{inr(num(t.totalholdingvalue))}</b> · Invested <b className="text-bright">{inr(num(t.totalinvvalue))}</b> · P&amp;L <b className={num(t.totalprofitandloss) >= 0 ? "text-up" : "text-down"}>{sgn(num(t.totalprofitandloss))} ({num(t.totalpnlpercentage).toFixed(2)}%)</b></span>
+            <span className="num money-line truncate text-[12px] text-muted">Value <b className="text-bright">{inr(num(t.totalholdingvalue))}</b> · Invested <b className="text-bright">{inr(num(t.totalinvvalue))}</b> · P&amp;L <b className={num(t.totalprofitandloss) >= 0 ? "text-up" : "text-down"}>{sgn(num(t.totalprofitandloss))} ({num(t.totalpnlpercentage).toFixed(2)}%)</b></span>
           )}
         </header>
         <div className="min-h-0 flex-1 overflow-y-auto">
