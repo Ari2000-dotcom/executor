@@ -40,13 +40,14 @@ const leg = (id: string, o: "CE" | "PE", side: "BUY" | "SELL", qty: number, avg:
   updatetime: "07-Dec-2026 15:28:" + (o === "PE" ? "10" : "04"), _open: false, _status: "complete", _note: "", _under: "NIFTY", _expiry: "08DEC2026", _strike: 25800, _opt: o,
   _lot: 65, _max: 1755, _token: "25800" + o,
 });
-orders.push(leg("1207900000002", "PE", "SELL", 65, "98.10"), leg("1207900000001", "CE", "BUY", 130, "112.40"));
+orders.push(leg("1207900000003", "PE", "BUY", 65, "80.00"), leg("1207900000002", "PE", "SELL", 65, "98.10"), leg("1207900000001", "CE", "BUY", 130, "112.40"));
 orders.reverse();
 
 const mkPos = (u: (typeof UND)[0], e: string, k: number, o: "CE" | "PE", net: number, avg: number, ltp: number, sl: number, prod = "INTRADAY"): Position => ({
   key: `${u.ex}|${k}${o}|${prod}`, exchange: u.ex, symbol: sym(u, e, k, o), token: String(k) + o, product: prod, net, avg, ltp,
   pnl: net !== 0 ? net * (ltp - avg) : 1200 + rnd() * 3000 - 1500, open: net !== 0, buyqty: net > 0 || !net ? Math.abs(net) || u.lot * 2 : 0, sellqty: net < 0 ? Math.abs(net) : !net ? u.lot * 2 : 0, sl_qty: sl,
   base: net !== 0 ? -net * avg : 1200 + rnd() * 3000 - 1500, buyavg: net >= 0 ? avg || 101.5 : 0, sellavg: net <= 0 ? avg || 118.25 : 0,
+  cfqty: prod === "CARRYFORWARD" ? net : 0,
   _under: u.n, _expiry: e, _strike: k, _opt: o, _lot: u.lot, _max: u.max,
 });
 const N = UND[0], B = UND[1], S = UND[2];
@@ -68,6 +69,12 @@ const issues: Issue[] = [
   { level: "warn", symbol: positions[6].symbol, title: "No stop loss", detail: "20 units are open and nothing is protecting them." },
   { level: "info", symbol: "NIFTY", title: "6 orders were rejected today", detail: "Latest: Not enough funds. Check Funds. Reduce the quantity or add funds." },
 ];
+// /?demo&big : very large quantities and sums, to check that nothing runs out of its column
+if (location.search.includes("big") || location.search.includes("huge")) {
+  const times = location.search.includes("huge") ? 130000 : 1800;
+  for (const o of orders) { o.quantity = String(+o.quantity * times); o.filledshares = String(+o.filledshares * times); }
+  for (const p of positions) { p.net *= times; p.sl_qty *= times; p.base *= times; p.pnl *= times; }
+}
 const book: Book = { orders, positions, total: positions.reduce((s, p) => s + p.pnl, 0), issues, danger: 2, warn: 2 };
 
 const ok = <T,>(v: T) => Promise.resolve(v);
@@ -81,9 +88,57 @@ setInterval(() => {
   last.forEach((v, p) => { const n = Math.max(1, v + (rnd() - 0.48) * 1.2); last.set(p, n); batch.push([p.exchange, p.token, +n.toFixed(2)]); });
   pushTicks(batch);
 }, 500);
-export function demoCall(path: string, body?: unknown): Promise<unknown> {
+// the other demo accounts hold some of the same contracts in other sizes
+const OTHERS: Record<string, { times: number; legs: number[] }> = { rahul: { times: 2, legs: [0, 1, 3, 7] }, priya: { times: 1, legs: [2, 4, 5] }, family: { times: 3, legs: [0, 5, 6] } };
+const desks = new Map<string, Book>();
+function desk(id: string): Book {
+  const o = OTHERS[id];
+  if (!o) return book;
+  let d = desks.get(id);
+  if (!d) {
+    const held = o.legs.map((i) => structuredClone(positions[i])).map((p) => ({ ...p, net: p.net * o.times, sl_qty: p.sl_qty * o.times, base: p.base * o.times, pnl: p.pnl * o.times }));
+    const mine = orders.filter((_, i) => i % (o.legs.length + 3) === o.times % 3).map((x) => structuredClone(x));
+    d = { orders: mine, positions: held, total: held.reduce((s, p) => s + p.pnl, 0), issues: issues.filter((x) => held.some((p) => p.symbol === x.symbol)), danger: 0, warn: held.filter((p) => p.open && !p.sl_qty).length };
+    desks.set(id, d);
+  }
+  return d;
+}
+
+export function demoCall(path: string, body?: unknown, account = "main"): Promise<unknown> {
+  // what is changed below changes only that account's book
+  const { orders, positions } = desk(account);
+  if (location.search.includes("fail") && account === "priya" && /exit|cancel/.test(path))
+    return Promise.reject({ code: "AB1004", title: "Angel One did not answer", message: "The order may or may not have gone.", hint: "Check the account.", broker: "" });
+  const proxy = { set: false, address: "", user: "", hasPass: false, ip: "", base: "", all: false, status: null };
+  if (path.startsWith("/api/accounts") && location.search.includes("many")) return ok(Array.from({ length: 200 }, (_, i) => ({
+    id: i ? `a${i}` : "main", label: i ? `Client ${String(i).padStart(3, "0")}` : "Main account", client: `D${1000 + i}`, apiKey: "••••", hasPin: true, totpAuto: true,
+    main: !i, loggedIn: i % 23 !== 5, since: "09:01", wsConnected: true, proxy })));
+  if (path.startsWith("/api/accounts")) return ok([
+    { id: "main", label: "Main account", client: "DEMO", apiKey: "••••", hasPin: true, totpAuto: true, main: true, loggedIn: true, since: "09:01", wsConnected: true, proxy },
+    ...[["rahul", "Rahul", "R1042"], ["priya", "Priya", "P2231"], ["family", "Family HUF", "F0087"]].map(([id, label, client]) => ({ id, label, client, apiKey: "••••", hasPin: true, totpAuto: true, main: false, loggedIn: true, since: "09:02", wsConnected: true, proxy })),
+    { id: "second", label: "Second account", client: "DEMO2", apiKey: "••••", hasPin: true, totpAuto: false, main: false, loggedIn: false, since: null, wsConnected: false, proxy },
+  ]);
+  if (path.startsWith("/api/trades")) return ok(orders.filter((o) => o._status === "complete").slice(0, 12).map((o) => ({ filltime: o.updatetime?.split(" ")[1], tradingsymbol: o.tradingsymbol, transactiontype: o.transactiontype, producttype: o.producttype, fillsize: o.quantity, fillprice: o.averageprice, tradevalue: String(+o.quantity * +(o.averageprice ?? 0)) })));
+  if (path.startsWith("/api/holdings")) return ok({ holdings: [{ tradingsymbol: "SBIN-EQ", quantity: "40", averageprice: "712.40", ltp: "801.15", profitandloss: "3550", pnlpercentage: "12.46" }], totalholding: { totalholdingvalue: "32046", totalinvvalue: "28496", totalprofitandloss: "3550", totalpnlpercentage: "12.46" } });
+  if (path === "/api/gtt") return ok([{ id: 1, exchange: "NSE", tradingsymbol: "SBIN-EQ", symboltoken: "3045", transactiontype: "SELL", producttype: "DELIVERY", qty: "40", triggerprice: "850", price: "848", stoplosstriggerprice: "760", stoplossprice: "758", gttType: "OCO", status: "NEW", _under: "SBIN-EQ", _opt: "EQ" }]);
   if (path.startsWith("/api/session")) return ok({ loggedIn: true, client: "DEMO", since: "", wsConnected: true, feedConnected: true, saved: { apiKey: "", client: "", pin: false, totpAuto: false }, publicIp: "203.0.113.7", localIp: "10.0.0.2", scrips: 122779, scripNote: "" });
-  if (path.startsWith("/api/book")) return ok(book);
+  if (path.startsWith("/api/book")) return ok(structuredClone(desk(account)));
+  const drop = (o: Order) => { o._open = false; o._status = "cancelled"; };
+  if (path === "/api/order/cancel_all") {
+    const waiting = orders.filter((o) => o._open);
+    waiting.forEach(drop);
+    return new Promise((r) => setTimeout(() => r({ results: waiting.map((o) => ({ ok: true, orderid: String(o.orderid) })) }), 900));
+  }
+  if (path === "/api/order/cancel") {
+    const id = (body as { orderid: string }).orderid;
+    return new Promise((r) => setTimeout(() => { orders.filter((o) => String(o.orderid) === id).forEach(drop); r({}); }, 900));
+  }
+  if (path.startsWith("/api/exit")) return new Promise((done) => setTimeout(() => {
+    const key = (body as { key?: string }).key;
+    const closing = positions.filter((p) => p.open && (!key || p.key === key));
+    closing.forEach((p) => { p.pnl = p.base + p.net * p.ltp; p.base = p.pnl; p.open = false; p.net = 0; p.sl_qty = 0; });
+    done({ results: closing.map(() => ({ ok: true })) });
+  }, 1200));
   if (path.startsWith("/api/squareoff")) {
     // /?demo shows open positions after 3:25 PM, /?demo&flat shows the all-zero state
     const open = location.search.includes("flat") ? [] : positions.filter((p) => p.open).map((p) => ({ account: "main", label: "Main", exchange: p.exchange, symbol: p.symbol, product: p.product, net: p.net }));

@@ -29,21 +29,21 @@ export default function SquareOffAlert({ data, failed, onShow }: { data?: Square
   return (
     <>
       {open.length > 0 && (
-        <div role="alert" className="shrink-0 border-b border-down bg-[#8b1a1a] px-5 py-3 text-white">
+        <div role="alert" className="shrink-0 border-b border-down bg-alarm px-4 py-2.5 text-alarm-ink">
           <div className="flex items-center gap-3">
-            <span className="h-3 w-3 shrink-0 animate-pulse rounded-full bg-white" />
-            <span className="text-[16px]" style={{ fontWeight: 500 }}>
+            <span className="h-3 w-3 shrink-0 animate-pulse rounded-full bg-alarm-ink" />
+            <span className="text-[14px] font-semibold">
               WARNING: {open.length} position{open.length > 1 ? "s are" : " is"} still open after 3:25 PM. Net quantity must be zero.
             </span>
             <span className="flex-1" />
-            <button className="rounded-[6px] bg-white px-3 py-1.5 text-xs text-[#8b1a1a]" style={{ fontWeight: 500 }} onClick={() => show(open[0].account)}>
+            <button className="btn btn-sm bg-alarm-ink text-alarm" onClick={() => show(open[0].account)}>
               Show positions
             </button>
           </div>
           <ul className="mt-2 flex max-h-[84px] flex-wrap gap-2 overflow-y-auto text-xs">
             {open.map((p) => (
               <li key={`${p.account}|${p.exchange}|${p.symbol}|${p.product}`}>
-                <button className="num rounded-[5px] bg-black/30 px-2.5 py-1 hover:bg-black/50" onClick={() => show(p.account)}>
+                <button className="num rounded-sm bg-scrim px-2.5 py-1 hover:brightness-125" onClick={() => show(p.account)}>
                   {p.label} · {p.symbol} · <span style={{ fontWeight: 500 }}>{p.net > 0 ? "+" : ""}{p.net}</span> · {p.product}
                 </button>
               </li>
@@ -52,7 +52,7 @@ export default function SquareOffAlert({ data, failed, onShow }: { data?: Square
         </div>
       )}
       {(unchecked.length > 0 || cannotAsk) && (
-        <div role="alert" className="shrink-0 border-b border-line bg-[#4d3a00] px-5 py-2 text-xs text-white">
+        <div role="alert" className="shrink-0 border-b border-line bg-warn px-4 py-2 text-xs text-warn-ink">
           <span style={{ fontWeight: 500 }}>After 3:25 PM, but not everything could be checked. Look in the Angel One app.</span>{" "}
           {cannotAsk ? "Executor is not answering." : unchecked.map((u) => `${u.label}: ${u.reason}`).join("  ")}
         </div>

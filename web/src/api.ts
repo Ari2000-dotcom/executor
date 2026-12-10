@@ -19,7 +19,7 @@ export const addr = (path: string, account = getAccount()): string =>
 
 export async function call<T>(path: string, body?: unknown, account?: string): Promise<T> {
   // Fake data for screen checks. Only the dev server (npm run dev) can reach this; the built page never does.
-  if (import.meta.env.DEV && location.search.includes("demo")) return (await import("./demo")).demoCall(path, body) as Promise<T>;
+  if (import.meta.env.DEV && location.search.includes("demo")) return (await import("./demo")).demoCall(path, body, account ?? getAccount()) as Promise<T>;
   let r: Response;
   try {
     r = await fetch(addr(path, account), body === undefined ? undefined : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
@@ -34,7 +34,8 @@ export async function call<T>(path: string, body?: unknown, account?: string): P
   }
   if (!j.ok) {
     const e = j.error as ApiError;
-    if (SESSION_CODES.includes(e.code)) window.dispatchEvent(new Event("session-lost"));
+    // another account's expired login must not disturb the account this page is on
+    if (SESSION_CODES.includes(e.code) && (!account || account === getAccount())) window.dispatchEvent(new Event("session-lost"));
     throw e;
   }
   return j.data as T;
@@ -61,12 +62,22 @@ export type Order = {
   /** an OCO made in the Angel One app: it has no order number and can only be changed there */
   _app_only?: boolean; uniqueorderid?: string;
   _under: string; _expiry?: string; _strike?: number; _opt: "CE" | "PE" | "FUT" | "EQ"; _lot?: number; _max?: number; _token?: string;
+  /** set only in the all-accounts view: whose order this is */
+  _acct?: Acct;
 };
 export type Position = {
   key: string; exchange: string; symbol: string; token: string; product: string; net: number; avg: number; ltp: number; pnl: number; open: boolean;
-  buyqty: number; sellqty: number; sl_qty: number; oco_qty?: number; base: number; buyavg: number; sellavg: number;
+  buyqty: number; sellqty: number; cfqty?: number; sl_qty: number; oco_qty?: number; base: number; buyavg: number; sellavg: number;
   _under: string; _expiry?: string; _strike?: number; _opt: "CE" | "PE" | "FUT" | "EQ"; _lot?: number; _max?: number;
+  _acct?: Acct;
 };
+/** An account as the rows of the all-accounts view carry it, with its own positions and findings. */
+export type Acct = { id: string; label: string; client: string; positions: Position[]; issues: Issue[] };
+/** Row ids that stay different when two accounts hold the same contract. */
+export const posId = (p: Position) => (p._acct ? `${p._acct.id}:${p.key}` : p.key);
+export const orderId = (o: Order) => (o._acct ? `${o._acct.id}:` : "") + String(o.orderid || o.uniqueorderid);
+/** Where the book of one account is cached; without an account, the book of the page's own account. */
+export const bookKey = (account?: string): string[] => (account ? ["abook", account] : ["book"]);
 export type Issue = { level: "danger" | "warn" | "info"; symbol: string; title: string; detail: string };
 export type Book = { orders: Order[]; positions: Position[]; total: number; issues: Issue[]; danger: number; warn: number };
 /** A GTT rule as Angel One lists it, with the instrument details added. */
@@ -125,17 +136,17 @@ export const api = {
   check: (o: unknown) => call("/api/order/check", o),
   margin: (o: unknown) => call<{ required: number }>("/api/margin", o),
   place: (o: unknown) => call<PlaceResult>("/api/order/place", o),
-  modify: (o: unknown) => call("/api/order/modify", o),
-  cancel: (variety: string, orderid: string) => call("/api/order/cancel", { variety, orderid }),
-  cancelAll: () => call<{ results: { ok: boolean; error?: ApiError }[]; app_only?: number }>("/api/order/cancel_all", {}),
-  exit: (key: string, qty?: number, trim_sl = true) =>
-    call<{ results: { ok: boolean; symbol: string; error?: ApiError; exited?: number; trimmed?: number; unsent?: number; oco_left?: number }[] }>("/api/exit", { key, qty, trim_sl }),
-  stoploss: (b: { key: string; trigger: string; price: string; qty?: number; allow_extra?: boolean }) => call<{ orders: { orderid: string; qty: number }[]; error: ApiError | null; unsent: number }>("/api/stoploss", b),
+  modify: (o: unknown, account?: string) => call("/api/order/modify", o, account),
+  cancel: (variety: string, orderid: string, account?: string) => call("/api/order/cancel", { variety, orderid }, account),
+  cancelAll: (account?: string) => call<{ results: { ok: boolean; orderid: string; error?: ApiError }[]; app_only?: number }>("/api/order/cancel_all", {}, account),
+  exit: (key: string, qty?: number, trim_sl = true, account?: string) =>
+    call<{ results: { ok: boolean; symbol: string; error?: ApiError; exited?: number; trimmed?: number; unsent?: number; oco_left?: number }[] }>("/api/exit", { key, qty, trim_sl }, account),
+  stoploss: (b: { key: string; trigger: string; price: string; qty?: number; allow_extra?: boolean }, account?: string) => call<{ orders: { orderid: string; qty: number }[]; error: ApiError | null; unsent: number }>("/api/stoploss", b, account),
   gtt: () => call<Gtt[]>("/api/gtt"),
   gttCreate: (b: unknown) => call<{ id: string; warning: string | null }>("/api/gtt/create", b),
   gttModify: (b: unknown) => call<{ id: string; warning: string | null }>("/api/gtt/modify", b),
   gttCancel: (b: { id: string; symboltoken: string; exchange: string }) => call("/api/gtt/cancel", b),
-  convert: (key: string) => call<{ product: string }>("/api/convert", { key }),
+  convert: (key: string, account?: string) => call<{ product: string }>("/api/convert", { key }, account),
   watch: (items: { exchange: string; token: string }[]) => call("/api/feed/watch", { items }),
 };
 
@@ -145,7 +156,10 @@ export const num = (v: unknown): number => {
   return Number.isNaN(n) ? 0 : n;
 };
 export const inr = (x: number, d = 2) => Number(x || 0).toLocaleString("en-IN", { minimumFractionDigits: d, maximumFractionDigits: d });
-export const sgn = (x: number) => (x > 0 ? "+" : "") + inr(x);
+/** A quantity with Indian grouping: 2,34,000. */
+export const units = (x: number) => x.toLocaleString("en-IN").replace("-", "−");
+// a true minus sign is as wide as a plus, so gains and losses line up
+export const sgn = (x: number) => (x > 0 ? "+" : "") + inr(x).replace("-", "\u2212");
 export const dash = (x: unknown) => (Math.abs(num(x)) < 0.005 ? "-" : inr(num(x)));
 
 export const KIND: Record<string, string> = { MARKET: "Market", LIMIT: "Limit", STOPLOSS_LIMIT: "SL-L", STOPLOSS_MARKET: "SL-M", OCO_LIMIT: "OCO" };
@@ -160,6 +174,9 @@ export const PRODUCT: Record<string, string> = { CARRYFORWARD: "Carry forward", 
 export const isDeriv = (ex: string) => ["NFO", "BFO", "MCX"].includes(ex);
 export const productPairs = (ex: string): [string, string][] =>
   isDeriv(ex) ? [["Intraday", "INTRADAY"], ["Carry forward", "CARRYFORWARD"]] : [["Intraday", "INTRADAY"], ["Delivery", "DELIVERY"]];
+
+/** Does every typed word appear in the text? So "nifty 25800 ce" finds NIFTY 25800 CE. */
+export const found = (query: string, text: string) => query.toLowerCase().split(/\s+/).every((w) => text.toLowerCase().includes(w));
 
 // ---- readable instrument names and dates
 const MON = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];

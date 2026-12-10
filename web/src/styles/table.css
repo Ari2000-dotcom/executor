@@ -1,0 +1,118 @@
+/* The one table style (see components/DataGrid.tsx). Every cell wraps its content in .cell, a fixed-height
+   flex row, so text, figures and buttons all sit on the same centre line. Column widths never depend on content. */
+@layer components {
+  .grid-t { table-layout: fixed; border-collapse: separate; border-spacing: 0; font-size: 13px; font-variant-numeric: tabular-nums; font-feature-settings: "tnum", "cv11"; --row: 32px; }
+  :root[data-rows="compact"] .grid-t { --row: 28px; }
+  :root[data-rows="tight"] .grid-t { --row: 25px; }
+  .tall-rows .grid-t { --row: 46px !important; }
+  .grid-t th, .grid-t td { padding: 0 8px; border-bottom: 1px solid var(--line); overflow: hidden; white-space: nowrap; text-align: left; font-weight: inherit; }
+  .grid-t .gap { padding-left: 20px; }
+  .grid-t th:first-child, .grid-t td:first-child { padding-left: 12px; }
+  .grid-t th:last-child, .grid-t td:last-child { padding-right: 12px; }
+  .grid-t .cell { display: flex; align-items: center; gap: 6px; height: var(--row); line-height: 1; min-width: 0; }
+  .grid-t .cell.right { justify-content: flex-end; }
+  .grid-t .cell > * { flex-shrink: 0; }
+  /* headings */
+  .grid-t th { position: sticky; top: 0; z-index: 10; background: var(--head); color: var(--head-ink); font-family: "IBM Plex Sans", "Segoe UI", sans-serif; font-size: 12.5px; font-weight: 600; border-bottom-color: var(--line-strong); user-select: none; }
+  .grid-t th .cell { height: 30px; gap: 3px; }
+  .th-sort { display: inline-flex; align-items: center; gap: 3px; cursor: pointer; }
+  .th-sort:hover { color: var(--bright); }
+  .th-filter { display: inline-flex; width: 15px; height: 15px; flex: none; align-items: center; justify-content: center; border-radius: 3px; cursor: pointer; opacity: 0.6; }
+  /* right-aligned columns keep the funnel before the name, so the name stays over its figures */
+  .grid-t th .cell.right .th-filter { order: -1; }
+  .grid-t th:hover .th-filter, .th-filter:focus-visible { opacity: 1; }
+  .th-filter:hover { background: var(--active); color: var(--bright); }
+  .grid-t th .th-filter.on { opacity: 1; color: var(--buy); }
+  .grip { position: absolute; top: 0; bottom: 0; right: 0; width: 7px; cursor: col-resize; }
+  .grip::after { content: ""; position: absolute; top: 9px; bottom: 9px; right: 0; width: 1px; background: var(--line-strong); }
+  .grip:hover::after { top: 0; bottom: 0; width: 2px; background: var(--focus); }
+  /* rows are plain; the Side badge says buy or sell. A row wash can be turned on in Appearance. */
+  .grid-t tbody td { background: var(--panel); }
+  .grid-t tbody tr:hover td { background: var(--hover); }
+  .grid-t tbody tr.leg-buy td { background: var(--buy-row); }
+  .grid-t tbody tr.leg-sell td { background: var(--sell-row); }
+  .grid-t tbody tr.leg-buy:hover td { background: var(--buy-row-hover); }
+  .grid-t tbody tr.leg-sell:hover td { background: var(--sell-row-hover); }
+  /* finished with: no wash, faded lettering (the status keeps its mark) */
+  .grid-t tbody tr.closed td:not(.keep) .cell, .grid-t tbody tr.closed td:not(.keep) .cell * { color: var(--faint); }
+  .grid-t tbody tr.grp td { background: var(--head); height: 30px; border-top: 1px solid var(--line); border-bottom-color: var(--line); font-size: 12px; font-weight: 600; color: var(--bright); }
+  .grid-t tbody tr.grp:not(:first-child) td { height: 36px; border-top: 6px solid var(--panel); box-shadow: inset 0 1px 0 var(--line-strong); }
+  .grp-btn { display: flex; width: 100%; align-items: center; gap: 10px; cursor: pointer; line-height: 1; }
+  .grp-btn svg:first-child { color: var(--muted); transition: transform 0.12s; }
+  .grp-btn[aria-expanded="false"] svg:first-child { transform: rotate(-90deg); }
+  .grid-t tbody tr.has-note td { border-bottom: 0; }
+  .grid-t tbody tr.note td { padding-top: 0; padding-bottom: 7px; font-size: 12px; white-space: normal; color: var(--muted); }
+  .grid-t tbody tr.none td { background: transparent; border-bottom: 0; }
+  .grid-t tbody tr:last-child td { border-bottom: 0; }
+  .grid-t tfoot td { position: sticky; bottom: 0; z-index: 10; background: var(--head); border-top: 1px solid var(--line-strong); border-bottom: 0; font-weight: 600; color: var(--bright); }
+  .grid-t td.pin .cell { gap: 8px; }
+  .grid-t.short td.pin .cell { gap: 4px; }
+  .grid-t.short td.pin .act { padding: 0 7px; }
+  .grid-t.short td.pin .lbl { display: none; }
+
+  /* action buttons: tinted body, a firmer edge of the same colour and a lip underneath; solid for the "all" buttons */
+  .act { --c: var(--ink2); display: inline-flex; height: 24px; align-items: center; gap: 5px; border: 1px solid color-mix(in srgb, var(--c) 42%, var(--panel)); border-radius: 5px; padding: 0 9px; font-size: 12px; font-weight: 600; line-height: 1; color: var(--c); background: color-mix(in srgb, var(--c) 20%, var(--panel)); box-shadow: 0 1px 0 rgb(0 0 0 / 0.35), inset 0 1px 0 rgb(255 255 255 / 0.06); cursor: pointer; white-space: nowrap; transition: background-color 0.12s, border-color 0.12s, transform 0.08s; }
+  .act:hover:not(:disabled) { border-color: var(--c); background: color-mix(in srgb, var(--c) 30%, var(--panel)); }
+  .act:active:not(:disabled) { transform: translateY(1px); box-shadow: none; }
+  .act:disabled { opacity: 0.4; cursor: not-allowed; }
+  .act-sl { --c: var(--warn-ink); }
+  .act-edit { --c: var(--buy); }
+  .act-exit { --c: var(--down); }
+  .act-conv { --c: var(--text); border-color: var(--line-strong); background: var(--active); }
+  .act-conv:hover:not(:disabled) { background: color-mix(in srgb, var(--text) 24%, var(--panel)); }
+  .act-all { height: 28px; border-color: transparent; background: var(--fill-red); color: var(--on-fill); }
+  .act-all:hover:not(:disabled) { border-color: transparent; background: color-mix(in srgb, var(--fill-red) 86%, white); }
+
+  /* Buy / Sell key */
+  .side-key { display: inline-flex; height: 20px; min-width: 40px; align-items: center; justify-content: center; border-radius: 4px; padding: 0 7px; font-size: 11.5px; font-weight: 600; line-height: 1; color: #fff; box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.1), 0 1px 1px rgb(0 0 0 / 0.2); }
+  .side-key.buy { background: color-mix(in srgb, var(--buy-fill) 62%, var(--panel)); }
+  .side-key.sell { background: color-mix(in srgb, var(--sell-fill) 58%, var(--panel)); }
+
+  :root[data-theme="light"] .side-key, :root[data-theme="paper"] .side-key, :root[data-theme="mist"] .side-key { color: #fff; }
+  :root[data-theme="light"] .side-key.buy, :root[data-theme="paper"] .side-key.buy, :root[data-theme="mist"] .side-key.buy { background: color-mix(in srgb, var(--buy-fill) 85%, white); }
+  :root[data-theme="light"] .side-key.sell, :root[data-theme="paper"] .side-key.sell, :root[data-theme="mist"] .side-key.sell { background: color-mix(in srgb, var(--sell-fill) 85%, white); }
+
+  /* the row an alert pointed at */
+  .grid-t tbody tr.flash td { animation: flash 0.8s ease-in-out 4; }
+  @keyframes flash { 50% { background: color-mix(in srgb, var(--warn-ink) 38%, var(--panel)); } }
+
+  /* stop loss and login state: the same block, one width in the stop loss column */
+  .chip { --c: var(--muted); display: inline-flex; height: 19px; flex: none; align-items: center; justify-content: center; border-radius: 2px; background: var(--active); padding: 0 7px; font-size: 11px; font-weight: 600; line-height: 1; color: var(--c); white-space: nowrap; }
+  .grid-t td .state .chip { width: 92px; }
+  .chip.ok { --c: var(--up); }
+  .chip.none { --c: var(--down); }
+  .chip.over { --c: var(--sell); }
+  .chip.partly { --c: var(--warn-ink); }
+  /* Buy / Sell: same shape, in its own colour */
+  .side-key { border-radius: 2px !important; box-shadow: none !important; height: 19px !important; }
+
+  /* a state shown as a mark and a word, with no box around it */
+  .state { display: inline-flex; align-items: center; gap: 6px; line-height: 1; white-space: nowrap; }
+  .dot { width: 6px; height: 6px; flex: none; border-radius: 50%; background: currentColor; }
+  .dot.ring { background: transparent; box-shadow: inset 0 0 0 1.5px currentColor; }
+}
+
+@layer components {
+  /* a cancelled order is struck out, washed red and slides away */
+  .grid-t tbody tr.leaving td { animation: leave-bg 0.52s ease forwards; pointer-events: none; }
+  .grid-t tbody tr.leaving td .cell { animation: leave 0.52s cubic-bezier(0.4, 0, 0.8, 0.4) forwards; text-decoration: line-through; }
+  @keyframes leave-bg { 0%, 100% { background: color-mix(in srgb, var(--down) 26%, var(--panel)); } }
+  @keyframes leave { 0%, 25% { opacity: 1; transform: translateX(0); } 100% { opacity: 0; transform: translateX(44px); } }
+  /* a position being closed pulses while the order travels */
+  .grid-t tbody tr.closing td { animation: closing 0.9s ease-in-out infinite; }
+  @keyframes closing { 50% { background: color-mix(in srgb, var(--warn-ink) 24%, var(--panel)); } }
+  /* a row that has just arrived */
+  .grid-t tbody tr.fresh td { animation: fresh 1.6s ease-out; }
+  @keyframes fresh { 0% { background: color-mix(in srgb, var(--focus) 34%, var(--panel)); } }
+}
+@media (prefers-reduced-motion: reduce) {
+  .grid-t tbody tr.leaving td, .grid-t tbody tr.leaving td .cell, .grid-t tbody tr.closing td, .grid-t tbody tr.fresh td { animation: none; }
+}
+
+@layer components {
+  /* asked to cancel, waiting for the broker */
+  .grid-t tbody tr.sending td { animation: sending 0.8s ease-in-out infinite; }
+  .grid-t tbody tr.sending .act { pointer-events: none; opacity: 0.45; }
+  @keyframes sending { 50% { background: color-mix(in srgb, var(--down) 20%, var(--panel)); } }
+}
+@media (prefers-reduced-motion: reduce) { .grid-t tbody tr.sending td { animation: none; background: color-mix(in srgb, var(--down) 18%, var(--panel)); } }

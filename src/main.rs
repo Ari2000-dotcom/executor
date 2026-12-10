@@ -486,7 +486,7 @@ async fn book(State(a): State<Arc<App>>) -> R {
             "key": pos_key(&p), "exchange": txt(&p, "exchange"), "symbol": txt(&p, "tradingsymbol"),
             "token": txt(&p, "symboltoken"), "product": txt(&p, "producttype"),
             "net": net, "avg": avg, "ltp": ltp, "pnl": pnl, "base": base, "open": net != 0.0,
-            "buyqty": nf(&p, "buyqty"), "sellqty": nf(&p, "sellqty"),
+            "buyqty": nf(&p, "buyqty"), "sellqty": nf(&p, "sellqty"), "cfqty": nf(&p, "cfbuyqty") - nf(&p, "cfsellqty"),
             "buyavg": nf(&p, "buyavgprice"), "sellavg": nf(&p, "sellavgprice"),
         });
         let inst = scrips::find(

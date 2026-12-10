@@ -1,0 +1,94 @@
+/* Dealer-terminal skin, loaded last so it settles every argument:
+   ruled rows and columns, square corners, words instead of chips, nothing that only decorates. */
+:root, :root[data-theme] { --radius-sm: 2px; --radius-md: 2px; --radius-lg: 2px; }
+
+/* ---------- the grid */
+.grid-t { --row: 27px; font-size: 12.5px; }
+:root[data-rows="compact"] .grid-t { --row: 24px; }
+:root[data-rows="tight"] .grid-t { --row: 21px; }
+.grid-t th, .grid-t td { border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+.grid-t th { border-bottom-color: var(--line-strong); border-right-color: var(--line-strong); font-family: var(--font-ui); font-size: 12px; font-weight: 600; color: var(--ink2); }
+.grid-t th .cell { height: 27px; }
+.grid-t th:last-child, .grid-t td:last-child { border-right: 0; }
+.grid-t .gap { padding-left: 10px; }
+.grid-t .grip::after { display: none; }
+.grid-t .grip:hover::after { display: block; top: 0; bottom: 0; }
+.grid-t tbody tr.grp td { height: 24px; border-top: 0; box-shadow: none; }
+.grid-t tbody tr.grp:not(:first-child) td { height: 24px; border-top: 1px solid var(--line-strong); }
+.grid-t tbody tr.note td { border-right: 0; }
+
+/* ---------- states are words; side and product are small solid blocks */
+/* product chip: built like the Buy / Sell block, one colour each, white lettering */
+.prod, .prod.mis, .prod.nrml, .prod.cnc { width: 42px; height: 17px; justify-content: center; border-radius: 2px; background: #4a4d54; font-size: 11px; font-weight: 600; letter-spacing: 0.02em; color: #fff; }
+.prod.mis { background: #85561a; }
+.prod.nrml { background: #1d666d; }
+.prod.cnc { background: #44692f; }
+.grid-t tbody tr.closed .prod { background: var(--active); }
+.chip, .grid-t td .state .chip { width: auto; height: auto; justify-content: flex-start; background: none; padding: 0; font-size: 12px; font-weight: 500; }
+.grid-t td .state .chip { min-width: 88px; }
+.chip.ok { --c: var(--ink2); } /* all is well: say it quietly */
+.side-key { min-width: 36px; height: 17px !important; padding: 0 5px; font-size: 11.5px; }
+.count { height: 15px; min-width: 15px; border-radius: 2px; padding: 0 4px; font-size: 10.5px; }
+.count.quiet { background: none; color: var(--muted); }
+.applied { border-radius: 2px; }
+
+/* ---------- row buttons: flat keys */
+.act { height: 21px; border-radius: 2px; box-shadow: none; padding: 0 8px; font-size: 11.5px; }
+.act:active:not(:disabled) { transform: none; filter: brightness(0.9); }
+.act-all { height: 24px; }
+.grid-t td.pin .cell { gap: 4px; }
+
+/* ---------- summary lines instead of cards */
+.stat { min-width: 0; flex: 0 0 auto; flex-direction: row; align-items: baseline; gap: 8px; border-radius: 0; background: none; border-right: 1px solid var(--line-strong); padding: 2px 14px 2px 4px; }
+.stat:last-child { border-right: 0; }
+.stat-name { font-size: 12px; }
+.stat-value { font-size: 13px; }
+.ledger { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
+.ledger-line { display: flex; align-items: center; justify-content: space-between; gap: 16px; height: 28px; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); padding: 0 12px; font-size: 12.5px; }
+.ledger-line dt { color: var(--muted); white-space: nowrap; }
+.ledger-line dd { font-weight: 600; color: var(--bright); white-space: nowrap; }
+.ledger-line dd.text-up { color: var(--up); }
+.ledger-line dd.text-down { color: var(--down); }
+
+/* ---------- title bar: flat segments divided by rules */
+.top-chip, .icon-btn { border-radius: 0; background: none; }
+.top-chip { height: 100%; align-self: stretch; border-left: 1px solid var(--frame-line); padding: 0 12px; }
+button.top-chip:hover, .icon-btn:hover { background: var(--hover); }
+.top-chip.alarm { box-shadow: inset 0 -2px 0 var(--down); }
+.titlebar .relative:has(> .top-chip) { align-self: stretch; }
+.figure { height: 28px; border-radius: 2px; box-shadow: 0 2px 6px rgb(0 0 0 / 0.35); }
+.figure .num { font-size: 14px; }
+
+/* ---------- containers and controls */
+.panel, .strip, .tip, .field, .numbox, .fseg, .seg, .filter-btn, .btn, .choice { border-radius: 2px; }
+.pane-strip { min-height: 30px; }
+.pane-strip > .pane-tab, .pane-tabs > .pane-tab { padding: 0 12px; font-size: 12.5px; }
+.pane-tab svg { display: none; } /* a tab is its name and its count */
+.rail > button svg, .rail > button.on svg { transform: none; }
+
+/* ---------- audit: nothing smaller than 11px, and what matters is 12px or more */
+.rail > button { font-size: 11.5px; }
+.count, .rail > button .count { height: 16px; min-width: 16px; font-size: 11px; }
+.count.warn { background: #965a00; }
+.statusbar { font-size: 12px !important; }
+.figure > span:first-child { font-size: 12px; }
+
+/* ---------- audit: every control on a toolbar is the same height */
+.pane-strip .filter-btn, .pane-strip .act-all, .pane-strip .btn-sm, .pane-strip .field, .strip .act-all, .strip .btn-sm { height: 24px !important; }
+.pane-strip { padding-right: 6px; gap: 8px; }
+.pane-strip .field { width: 220px; }
+
+/* ---------- audit: coloured words on coloured buttons stay readable */
+.act-sl, .act-edit, .act-exit { color: color-mix(in srgb, var(--c) 80%, var(--bright)); }
+.act-all { color: var(--on-fill); }
+
+/* ---------- audit: checkboxes drawn like the rest of the app */
+input[type="checkbox"] { appearance: none; width: 13px; height: 13px; flex: none; border: 1px solid var(--line-hover); border-radius: 2px; background: var(--field); cursor: pointer; vertical-align: middle; }
+input[type="checkbox"]:hover { border-color: var(--muted); }
+input[type="checkbox"]:checked, input[type="checkbox"]:indeterminate { border-color: var(--focus); background: var(--focus) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2.5 6.2 5 8.6 9.6 3.6' fill='none' stroke='%23fff' stroke-width='1.8'/%3E%3C/svg%3E") center / 11px no-repeat; }
+input[type="checkbox"]:indeterminate { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M3 6h6' stroke='%23fff' stroke-width='1.8'/%3E%3C/svg%3E"); }
+
+/* ---------- audit: pop-ups say buy or sell with a line, not a painted header */
+[role="dialog"] > .panel-head { background: var(--raised) !important; }
+[role="dialog"] > .panel-head.tone-buy { box-shadow: inset 0 2px 0 var(--buy); }
+[role="dialog"] > .panel-head.tone-sell { box-shadow: inset 0 2px 0 var(--sell); }

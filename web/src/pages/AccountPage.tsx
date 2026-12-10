@@ -1,72 +1,105 @@
 import { useEffect, useState } from "react";
+import { Coins, ReceiptText, Wallet } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
-import { api, inr, num, PRODUCT, sgn } from "../api";
+import { api, getAccount, inr, num, sgn } from "../api";
 import { useApp } from "../store";
-import { useFunds } from "../hooks";
-import { Badge, Chip, Empty, PageHeader, Stat, Th } from "../components/ui";
+import { useAccounts, useFunds } from "../hooks";
+import { Empty, SideTag } from "../components/ui";
+import DataGrid, { type Col } from "../components/DataGrid";
+import { ProductTag, productWord } from "../components/Tags";
+import { Code } from "../components/InstrumentCell";
 
 const EXTRA: [string, string][] = [
   ["utilisedspan", "Span margin"], ["utilisedexposure", "Exposure margin"], ["utilisedoptionpremium", "Option premium"],
   ["collateral", "Collateral"], ["availableintradaypayin", "Intraday pay-in"], ["utilisedpayout", "Payout"],
 ];
 
+type TradeRow = Awaited<ReturnType<typeof api.trades>>[number];
+type HoldRow = Awaited<ReturnType<typeof api.holdings>>["holdings"][number];
+const gain = (v: unknown) => (num(v) >= 0 ? "text-up" : "text-down");
+
+const TRADE_COLS: Col<TradeRow>[] = [
+  { id: "time", head: "Time", size: 100, value: (x) => String(x.filltime), cell: (x) => <span className="num text-muted">{x.filltime}</span> },
+  { id: "side", head: "Side", size: 84, value: (x) => String(x.transactiontype), filter: "set", cell: (x) => <SideTag side={String(x.transactiontype)} /> },
+  { id: "product", head: "Product", size: 104, value: (x) => String(x.producttype), filter: "set", word: productWord, cell: (x) => <ProductTag p={String(x.producttype)} /> },
+  { id: "instrument", head: "Instrument", size: 260, value: (x) => String(x.tradingsymbol), filter: "set", cell: (x) => <Code symbol={String(x.tradingsymbol)} /> },
+  { id: "qty", head: "Qty", size: 100, align: "right", value: (x) => num(x.fillsize), filter: "range", cell: (x) => x.fillsize },
+  { id: "price", head: "Price", size: 120, align: "right", value: (x) => num(x.fillprice), cell: (x) => inr(num(x.fillprice)) },
+  { id: "value", head: "Value", size: 140, align: "right", value: (x) => num(x.tradevalue), filter: "range", cell: (x) => <span className="text-muted">{inr(num(x.tradevalue))}</span> },
+];
+const HOLD_COLS: Col<HoldRow>[] = [
+  { id: "instrument", head: "Instrument", size: 260, value: (h) => h.tradingsymbol, cell: (h) => <span className="num font-medium">{h.tradingsymbol}</span> },
+  { id: "qty", head: "Qty", size: 100, align: "right", value: (h) => num(h.quantity), filter: "range", cell: (h) => h.quantity },
+  { id: "avg", head: "Avg price", size: 130, align: "right", value: (h) => num(h.averageprice), cell: (h) => <span className="text-muted">{inr(num(h.averageprice))}</span> },
+  { id: "ltp", head: "LTP", size: 130, align: "right", value: (h) => num(h.ltp), cell: (h) => inr(num(h.ltp)) },
+  { id: "pnl", head: "P&L", size: 140, align: "right", value: (h) => num(h.profitandloss), filter: "range", cell: (h) => <span className={gain(h.profitandloss)}>{sgn(num(h.profitandloss))}</span> },
+  { id: "pct", head: "%", size: 100, align: "right", value: (h) => num(h.pnlpercentage), cell: (h) => <span className={gain(h.profitandloss)}>{num(h.pnlpercentage).toFixed(2)}%</span> },
+];
+
+/** One line of the funds statement. */
+function Line({ label, tip, value, tone = "" }: { label: string; tip?: string; value: string; tone?: string }) {
+  return (
+    <div className="ledger-line" title={tip}>
+      <dt>{label}</dt>
+      <dd className={`num ${tone}`}>{value}</dd>
+    </div>
+  );
+}
+
 export default function AccountPage() {
-  const { loggedIn, fail } = useApp();
+  const { loggedIn, fail, session } = useApp();
   const funds = useFunds();
+  const accounts = useAccounts().data ?? [];
+  const who = accounts.find((a) => a.id === getAccount()) ?? accounts.find((a) => a.id === "main");
   const [tab, setTab] = useState<"trades" | "holdings">("trades");
   const trades = useQuery({ queryKey: ["trades"], queryFn: api.trades, enabled: loggedIn && tab === "trades", refetchInterval: 5000, retry: false });
   const hold = useQuery({ queryKey: ["holdings"], queryFn: api.holdings, enabled: loggedIn && tab === "holdings", refetchInterval: 15000, retry: false });
   useEffect(() => { for (const e of [funds.error, trades.error, hold.error]) if (e) fail(e); }, [funds.error, trades.error, hold.error]); // eslint-disable-line
   const f = funds.data;
   const t = hold.data?.totalholding;
+  const money = (v?: number) => (v === undefined ? "-" : inr(v));
+  const share = f && f.used + f.cash > 0 ? Math.min(100, (f.used / (f.used + f.cash)) * 100) : 0;
 
   return (
-    <div className="page mx-auto max-w-[1400px] px-6 pb-10">
-      <PageHeader title="Account" sub="Funds, today's trades and your long term holdings." />
-      <div className="mb-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
-        <Stat label="Available cash" value={f ? "Rs " + inr(f.cash) : "-"} featured />
-        <Stat label="Margin used" value={f ? "Rs " + inr(f.used) : "-"} />
-        <Stat label="Net balance" value={f ? "Rs " + inr(f.net) : "-"} />
-        <Stat label="Day P&L (M2M)" value={f ? sgn(f.m2m) : "-"} tone={f ? (f.m2m >= 0 ? "up" : "down") : undefined} />
-      </div>
-      {f && (
-        <div className="mb-6 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
-          {EXTRA.map(([k, l]) => <div key={k} className="rounded-[8px] bg-panel px-3 py-2"><div className="text-[11px] text-muted">{l}</div><div className="num text-[13px]">{inr(num(f.raw[k]))}</div></div>)}
+    <div className="page flex h-full flex-col gap-1.5 overflow-y-auto p-1.5">
+      <section className="panel shrink-0">
+        <header className="pane-strip">
+          <h2 className="pane-tab"><Wallet size={14} aria-hidden />Funds</h2>
+          <span className="truncate text-[12px] text-muted">{who?.label ?? "Main account"}{session?.client ? ` · ${session.client}` : ""}</span>
+        </header>
+        <dl className="ledger">
+          <Line label="Available cash" tip="Cash you can trade with now" value={money(f?.cash)} />
+          <Line label="Margin used" tip="Blocked by positions and orders" value={money(f?.used)} />
+          <Line label="Margin in use" value={f ? `${share.toFixed(1)}%` : "-"} />
+          <Line label="Net balance" tip="Total funds with the broker" value={money(f?.net)} />
+          <Line label="Day MTM" tip="Today's profit or loss" value={f ? sgn(f.m2m) : "-"} tone={f ? (f.m2m >= 0 ? "text-up" : "text-down") : ""} />
+          {f && EXTRA.map(([k, l]) => <Line key={k} label={l} value={inr(num(f.raw[k]))} />)}
+        </dl>
+      </section>
+
+      <section className="panel flex min-h-[320px] flex-1 flex-col overflow-hidden">
+        <header className="pane-strip">
+          <div className="pane-tabs" role="tablist">
+            <button type="button" role="tab" aria-selected={tab === "trades"} className="pane-tab" onClick={() => setTab("trades")}><ReceiptText size={14} aria-hidden />Trades today{trades.data && <span className="count quiet">{trades.data.length}</span>}</button>
+            <button type="button" role="tab" aria-selected={tab === "holdings"} className="pane-tab" onClick={() => setTab("holdings")}><Coins size={14} aria-hidden />Holdings{hold.data && <span className="count quiet">{hold.data.holdings.length}</span>}</button>
+          </div>
+          <div className="flex-1" />
+          {tab === "holdings" && t?.totalholdingvalue !== undefined && (
+            <span className="num truncate text-[12px] text-muted">Value <b className="text-bright">{inr(num(t.totalholdingvalue))}</b> · Invested <b className="text-bright">{inr(num(t.totalinvvalue))}</b> · P&amp;L <b className={num(t.totalprofitandloss) >= 0 ? "text-up" : "text-down"}>{sgn(num(t.totalprofitandloss))} ({num(t.totalpnlpercentage).toFixed(2)}%)</b></span>
+          )}
+        </header>
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          {!loggedIn ? <Empty>Log in to see this.</Empty> : tab === "trades" ? (
+            !trades.data?.length ? <Empty>{trades.isLoading ? "Loading..." : "No trades today."}</Empty> : (
+              <DataGrid id="trades" rows={[...trades.data].reverse()} cols={TRADE_COLS} density="compact" empty="No trades today."
+                rowId={(x) => `${x.filltime}|${x.tradingsymbol}|${x.transactiontype}|${x.fillsize}|${x.fillprice}|${trades.data!.indexOf(x)}`}
+                rowClass={(x) => (x.transactiontype === "BUY" ? "leg-buy" : "leg-sell")} />)
+          ) : (
+            !hold.data?.holdings.length ? <Empty>{hold.isLoading ? "Loading..." : "No holdings."}</Empty> :
+              <DataGrid id="holdings" rows={hold.data.holdings} cols={HOLD_COLS} density="compact" empty="No holdings." rowId={(h) => h.tradingsymbol} />
+          )}
         </div>
-      )}
-      <div className="mb-3 flex gap-2"><Chip on={tab === "trades"} onClick={() => setTab("trades")}>Trades today</Chip><Chip on={tab === "holdings"} onClick={() => setTab("holdings")}>Holdings</Chip></div>
-      <div className="overflow-hidden rounded-[10px] bg-panel">
-        {!loggedIn ? <Empty>Log in to see this.</Empty> : tab === "trades" ? (
-          !trades.data?.length ? <Empty>{trades.isLoading ? "Loading..." : "No trades today."}</Empty> : (
-            <div className="max-h-[calc(100vh-520px)] min-h-[200px] overflow-auto"><table className="w-full text-[13px]">
-              <thead><tr><Th>Time</Th><Th>Instrument</Th><Th>Side</Th><Th>Product</Th><Th n>Qty</Th><Th n>Price</Th><Th n>Value</Th></tr></thead>
-              <tbody>{[...trades.data].reverse().map((x, i) => (
-                <tr key={i} className="border-t border-line hover:bg-panel2">
-                  <td className="num px-3 py-2 text-muted">{x.filltime}</td><td className="px-3 py-2 text-bright">{x.tradingsymbol}</td>
-                  <td className="px-3 py-2"><Badge tone={x.transactiontype === "BUY" ? "up" : "down"}>{x.transactiontype}</Badge></td>
-                  <td className="px-3 py-2 text-muted">{PRODUCT[x.producttype] ?? x.producttype}</td>
-                  <td className="num px-3 py-2 text-right">{x.fillsize}</td><td className="num px-3 py-2 text-right text-muted">{inr(num(x.fillprice))}</td><td className="num px-3 py-2 text-right text-muted">{inr(num(x.tradevalue))}</td>
-                </tr>))}</tbody></table></div>)
-        ) : (
-          !hold.data?.holdings.length ? <Empty>{hold.isLoading ? "Loading..." : "No holdings."}</Empty> : (
-            <>
-              {t?.totalholdingvalue !== undefined && (
-                <div className="flex flex-wrap gap-6 border-b border-line px-4 py-3 text-[13px]">
-                  <span className="text-muted">Value <span className="num text-text">{inr(num(t.totalholdingvalue))}</span></span>
-                  <span className="text-muted">Invested <span className="num text-text">{inr(num(t.totalinvvalue))}</span></span>
-                  <span className="text-muted">P&amp;L <span className={`num ${num(t.totalprofitandloss) >= 0 ? "text-up" : "text-down"}`}>{sgn(num(t.totalprofitandloss))} ({num(t.totalpnlpercentage).toFixed(2)}%)</span></span>
-                </div>)}
-              <div className="max-h-[calc(100vh-560px)] min-h-[160px] overflow-auto"><table className="w-full text-[13px]">
-                <thead><tr><Th>Instrument</Th><Th n>Qty</Th><Th n>Avg price</Th><Th n>Last price</Th><Th n>P&amp;L</Th><Th n>%</Th></tr></thead>
-                <tbody>{hold.data.holdings.map((h) => { const g = num(h.profitandloss) >= 0; return (
-                  <tr key={h.tradingsymbol} className="border-t border-line hover:bg-panel2">
-                    <td className="px-3 py-2 text-bright">{h.tradingsymbol}</td><td className="num px-3 py-2 text-right">{h.quantity}</td>
-                    <td className="num px-3 py-2 text-right text-muted">{inr(num(h.averageprice))}</td><td className="num px-3 py-2 text-right text-muted">{inr(num(h.ltp))}</td>
-                    <td className={`num px-3 py-2 text-right ${g ? "text-up" : "text-down"}`}>{sgn(num(h.profitandloss))}</td><td className={`num px-3 py-2 text-right ${g ? "text-up" : "text-down"}`}>{num(h.pnlpercentage).toFixed(2)}%</td>
-                  </tr>); })}</tbody></table></div>
-            </>)
-        )}
-      </div>
+      </section>
     </div>
   );
 }

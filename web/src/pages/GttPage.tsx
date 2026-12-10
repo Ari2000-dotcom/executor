@@ -5,7 +5,10 @@ import { useApp } from "../store";
 import { useBook } from "../hooks";
 import { useLtp } from "../ticks";
 import { ConfirmDialog } from "../components/Dialogs";
-import { Badge, Empty, ErrorBox, Modal, Seg, Th } from "../components/ui";
+import DataGrid, { type Col } from "../components/DataGrid";
+import { ProductTag, productWord } from "../components/Tags";
+import { Info, Pencil, Plus, Target, X } from "lucide-react";
+import { Empty, ErrorBox, Modal, NumBox, Seg, SideTag } from "../components/ui";
 
 const STATUS: Record<string, string> = { NEW: "Waiting", ACTIVE: "Waiting", SENTTOEXCHANGE: "Fired, sent to exchange", CANCELLED: "Cancelled" };
 const isOco = (r: Gtt) => num(r.stoplosstriggerprice) > 0 || String(r.gttType ?? "").toUpperCase() === "OCO";
@@ -19,6 +22,21 @@ export default function GttPage() {
   const [form, setForm] = useState<Gtt | "new" | null>(null);
   const [drop, setDrop] = useState<Gtt | null>(null);
   const rows = q.data ?? [];
+  const cols: Col<Gtt>[] = [
+    { id: "side", head: "Side", size: 84, value: (r) => r.transactiontype, filter: "set", cell: (r) => <SideTag side={r.transactiontype} /> },
+    { id: "product", head: "Product", size: 104, value: (r) => r.producttype, filter: "set", word: productWord, cell: (r) => <ProductTag p={r.producttype} /> },
+    { id: "instrument", head: "Instrument", size: 220, value: (r) => niceName(r), cell: (r) => <span className="num font-medium">{niceName(r)} <span className="font-normal text-muted">{expiryShort(r._expiry)}</span></span> },
+    { id: "qty", head: "Qty", size: 80, align: "right", value: (r) => num(r.qty), cell: (r) => num(r.qty) },
+    { id: "target", head: "Trigger / limit", size: 180, align: "right", value: (r) => num(r.triggerprice), cell: (r) => <>{inr(num(r.triggerprice))}<span className="text-muted">/ {inr(num(r.price))}</span></> },
+    { id: "stop", head: "Stop loss / limit", size: 180, align: "right", value: (r) => num(r.stoplosstriggerprice), cell: (r) => (isOco(r) ? <>{inr(num(r.stoplosstriggerprice))}<span className="text-muted">/ {inr(num(r.stoplossprice))}</span></> : <span className="text-muted">none</span>) },
+    { id: "status", head: "Status", size: 160, value: (r) => STATUS[r.status] ?? r.status, filter: "set", cell: (r) => <span className="text-muted">{STATUS[r.status] ?? r.status}</span> },
+    { id: "act", head: "Actions", size: 176, compact: 92, pin: true, align: "right", cell: (r) => (
+      <>
+        <button type="button" className="act act-edit" title="Modify rule" onClick={() => setForm(r)}><Pencil size={12} aria-hidden /><span className="lbl">Modify</span></button>
+        <button type="button" className="act act-exit" title="Cancel rule" onClick={() => setDrop(r)}><X size={12} aria-hidden /><span className="lbl">Cancel</span></button>
+      </>
+    ) },
+  ];
 
   const cancel = async (r: Gtt) => {
     try {
@@ -29,45 +47,26 @@ export default function GttPage() {
   };
 
   return (
-    <div className="page mx-auto flex h-full max-w-[1500px] flex-col gap-2.5 px-5 pb-3 pt-3.5">
-      <div className="flex flex-wrap items-center gap-4">
-        <h1 className="text-[18px] text-bright" style={{ letterSpacing: "-0.01em" }}>GTT rules</h1>
-        <span className="num text-xs text-muted">{rows.length} active</span>
-        <div className="flex-1" />
-        <button className="btn-primary !py-1.5 text-xs" disabled={!loggedIn} onClick={() => setForm("new")}>New GTT</button>
-      </div>
-      <div className="rounded-[8px] bg-warn px-3 py-2 text-[13px] text-warn-ink">
-        A GTT rule waits at Angel One and sends its order when the price touches the trigger. Angel's API documents promise this only for shares
-        (NSE and BSE, Delivery or Margin), so it may refuse futures and options. OCO orders you set in the Angel One app are not GTT rules and do not appear here.
-      </div>
-      <div className="min-h-0 flex-1 overflow-auto rounded-[10px] border border-line bg-panel">
-        {!loggedIn ? <Empty>Log in to see GTT rules.</Empty> : q.isLoading ? <Empty>Loading...</Empty> :
-          q.isError ? <div className="p-4"><ErrorBox error={asError(q.error)} /></div> :
-          !rows.length ? <Empty>No active GTT rules.</Empty> : (
-            <table className="w-full text-[13px]">
-              <thead><tr><Th>Instrument</Th><Th>Side</Th><Th n>Qty.</Th><Th n>Target / price</Th><Th n>Stop loss</Th><Th>Status</Th><Th /></tr></thead>
-              <tbody>
-                {rows.map((r) => (
-                  <tr key={String(r.id)} className="border-t border-line">
-                    <td className="px-3 py-2 text-bright">{niceName(r)} <span className="text-xs text-muted">{expiryShort(r._expiry)} {PRODUCT[r.producttype] ?? r.producttype}</span></td>
-                    <td className="px-3 py-2"><Badge tone={r.transactiontype === "BUY" ? "up" : "down"}>{r.transactiontype}</Badge></td>
-                    <td className="num px-3 py-2 text-right">{num(r.qty)}</td>
-                    <td className="num px-3 py-2 text-right">at {inr(num(r.triggerprice))} <span className="text-muted">limit {inr(num(r.price))}</span></td>
-                    <td className="num px-3 py-2 text-right">{isOco(r) ? <>at {inr(num(r.stoplosstriggerprice))} <span className="text-muted">limit {inr(num(r.stoplossprice))}</span></> : <span className="text-muted">none</span>}</td>
-                    <td className="px-3 py-2 text-muted">{STATUS[r.status] ?? r.status}</td>
-                    <td className="whitespace-nowrap px-3 py-2 text-right">
-                      <button className="mini" onClick={() => setForm(r)}>Modify</button>
-                      <button className="mini mini-down ml-1.5" onClick={() => setDrop(r)}>Cancel</button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-      </div>
+    <div className="page flex h-full flex-col p-1.5">
+      <section className="panel flex min-h-0 flex-1 flex-col overflow-hidden">
+        <header className="pane-strip">
+          <h2 className="pane-tab"><Target size={14} aria-hidden />GTT rules<span className="count quiet">{rows.length}</span></h2>
+          <span className="flex min-w-0 items-center gap-1.5 truncate text-[12px] text-muted" title="Angel's API documents promise GTT only for shares (NSE and BSE, Delivery or Margin). OCO orders you set in the Angel One app are not GTT rules and do not appear here.">
+            <Info size={13} aria-hidden className="shrink-0" />GTT works for shares; Angel One may refuse futures and options
+          </span>
+          <div className="flex-1" />
+          <button className="btn-primary btn-sm" disabled={!loggedIn} onClick={() => setForm("new")}><Plus size={13} aria-hidden />New GTT</button>
+        </header>
+        <div className="min-h-0 flex-1 overflow-auto">
+          {!loggedIn ? <Empty>Log in to see GTT rules.</Empty> : q.isLoading ? <Empty>Loading...</Empty> :
+            q.isError ? <div className="p-4"><ErrorBox error={asError(q.error)} /></div> :
+            <DataGrid id="gtt" rows={rows} cols={cols} rowId={(r) => String(r.id)} empty="No active GTT rules."
+              rowClass={(r) => (r.transactiontype === "BUY" ? "leg-buy" : "leg-sell")} />}
+        </div>
+      </section>
       {form && <GttDialog rule={form === "new" ? null : form} positions={book.data?.positions ?? []} onClose={() => setForm(null)} />}
       {drop && <ConfirmDialog title="Cancel this GTT rule" action="Cancel the rule" onClose={() => setDrop(null)} onYes={() => cancel(drop)}
-        body={`${drop.transactiontype} ${num(drop.qty)} ${drop.tradingsymbol}\n\nAfter this, nothing is sent when the price touches its trigger.`} />}
+        body={`${drop.transactiontype === "BUY" ? "Buy" : "Sell"} ${num(drop.qty)} ${drop.tradingsymbol}\n\nAfter this, nothing is sent when the price touches its trigger.`} />}
     </div>
   );
 }
@@ -145,11 +144,11 @@ function GttDialog({ rule, positions, onClose }: { rule: Gtt | null; positions: 
                 <Field label="Instrument">
                   <input className="input" value={inst ? inst.symbol : find} placeholder="Search, for example SBIN or NIFTY 26000 CE"
                     onChange={(e) => { setInst(null); setFind(e.target.value); setReview(false); }} /></Field>
-                {!inst && find.length >= 2 && <div className="max-h-[150px] overflow-y-auto rounded-[6px] border border-line-input">
-                  {(hits.data ?? []).slice(0, 15).map((i) => <button type="button" key={i.exchange + i.token} className="block w-full px-3 py-1 text-left text-[13px] hover:bg-sel" onClick={() => setInst(i)}>{i.symbol} <span className="text-xs text-muted">{i.exchange}</span></button>)}
+                {!inst && find.length >= 2 && <div className="max-h-[150px] overflow-y-auto rounded-md border border-line-strong bg-field">
+                  {(hits.data ?? []).slice(0, 15).map((i) => <button type="button" key={i.exchange + i.token} className="block w-full px-3 py-1 text-left text-[13px] hover:bg-hover" onClick={() => setInst(i)}>{i.symbol} <span className="text-xs text-muted">{i.exchange}</span></button>)}
                 </div>}
                 <div className="grid grid-cols-2 gap-3">
-                  <div><span className="label">Order to send</span><Seg value={side} onChange={(v) => { setSide(v); setReview(false); }} items={[{ id: "BUY", label: "Buy", tone: "up" }, { id: "SELL", label: "Sell", tone: "down" }]} /></div>
+                  <div><span className="label">Order to send</span><Seg value={side} onChange={(v) => { setSide(v); setReview(false); }} items={[{ id: "BUY", label: "Buy", tone: "buy" }, { id: "SELL", label: "Sell", tone: "sell" }]} /></div>
                   {inst && !isDeriv(inst.exchange) && <div><span className="label">Product</span><Seg value={shareProduct} onChange={setShareProduct} items={[{ id: "DELIVERY", label: "Delivery" }, { id: "MARGIN", label: "Margin" }]} /></div>}
                 </div>
               </>
@@ -158,14 +157,14 @@ function GttDialog({ rule, positions, onClose }: { rule: Gtt | null; positions: 
           </>
         )}
         {target && <p className="text-[13px] text-ink2">{target.side} order on {target.symbol} ({PRODUCT[target.product] ?? target.product}). Price now: <span className="num text-bright">{ltp ? inr(ltp) : "-"}</span></p>}
-        <Field label={`Quantity (units${target && target.lot > 1 ? `, lot ${target.lot}` : ""})`}><input className="input num" value={units} inputMode="numeric" onChange={(e) => { setQty(e.target.value); setReview(false); }} /></Field>
+        <Field label={`Quantity (units${target && target.lot > 1 ? `, lot ${target.lot}` : ""})`}><NumBox value={units} onChange={(v) => { setQty(v); setReview(false); }} step={target?.lot || 1} min={target?.lot || 1} /></Field>
         <div className="grid grid-cols-2 gap-3">
-          <Field label={oco ? "Target trigger" : "Trigger price"}><input className="input num" value={trig} inputMode="decimal" onChange={(e) => { setTrig(e.target.value); setReview(false); }} /></Field>
-          <Field label={oco ? "Target limit" : "Limit price"}><input className="input num" value={price} inputMode="decimal" onChange={(e) => { setPrice(e.target.value); setReview(false); }} /></Field>
-          {oco && <Field label="Stop loss trigger"><input className="input num" value={slTrig} inputMode="decimal" onChange={(e) => { setSlTrig(e.target.value); setReview(false); }} /></Field>}
-          {oco && <Field label="Stop loss limit"><input className="input num" value={slPrice} inputMode="decimal" onChange={(e) => { setSlPrice(e.target.value); setReview(false); }} /></Field>}
+          <Field label={oco ? "Target trigger" : "Trigger price"}><NumBox value={trig} onChange={(v) => { setTrig(v); setReview(false); }} step={0.05} seed={ltp} /></Field>
+          <Field label={oco ? "Target limit" : "Limit price"}><NumBox value={price} onChange={(v) => { setPrice(v); setReview(false); }} step={0.05} seed={ltp} /></Field>
+          {oco && <Field label="Stop loss trigger"><NumBox value={slTrig} onChange={(v) => { setSlTrig(v); setReview(false); }} step={0.05} seed={ltp} /></Field>}
+          {oco && <Field label="Stop loss limit"><NumBox value={slPrice} onChange={(v) => { setSlPrice(v); setReview(false); }} step={0.05} seed={ltp} /></Field>}
         </div>
-        {review && target && <p className="rounded-[8px] bg-bg px-3 py-2 text-[13px] text-bright">
+        {review && target && <p className="rounded-md border border-line-strong bg-field px-3 py-2 text-[13px] text-bright">
           {target.side} {units} {target.symbol}: {oco ? "target" : "send"} when the price touches {trig} (limit {price}){oco ? `, or stop loss when it touches ${slTrig} (limit ${slPrice})` : ""}.
           {" "}Press again to send this to Angel One.
         </p>}

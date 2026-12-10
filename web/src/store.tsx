@@ -59,7 +59,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, [log, push]);
   const good = useCallback((title: string, message: string) => push({ good: true, title, message }), [push]);
   const refresh = useCallback(() => {
-    for (const k of ["session", "book", "funds", "trades", "holdings", "gtt"]) qc.invalidateQueries({ queryKey: [k] });
+    for (const k of ["session", "book", "funds", "trades", "holdings", "gtt", "abook", "afunds"]) qc.invalidateQueries({ queryKey: [k] });
   }, [qc]);
 
   // An order update from the exchange changes the row on screen at once; the full book follows a moment later.

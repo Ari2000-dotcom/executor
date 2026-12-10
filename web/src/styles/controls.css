@@ -1,0 +1,195 @@
+/* Entry boxes: sunk field, clear border, large fixed-width digits. */
+@utility input {
+  @apply h-[30px] w-full rounded-md border border-line-strong bg-field px-2.5 text-[13px] text-bright outline-none transition-colors placeholder:text-muted hover:border-line-hover focus:border-focus focus:ring-2 focus:ring-focus/30 disabled:opacity-50;
+}
+@utility label { display: block; margin-bottom: 4px; font-size: 12px; font-weight: 500; color: var(--ink2); }
+
+@utility btn { @apply inline-flex h-[28px] items-center justify-center gap-2 whitespace-nowrap rounded-md px-3.5 text-[13px] font-medium leading-none transition-colors disabled:cursor-not-allowed disabled:opacity-45; }
+@utility btn-primary { @apply btn bg-action text-action-ink hover:bg-action-hover; }
+@utility btn-ghost { @apply btn border border-line-strong bg-raised text-text hover:border-line-hover hover:bg-hover; }
+@utility btn-buy { @apply btn bg-buy-fill text-on-fill hover:bg-buy-fill-hover; }
+@utility btn-sell { @apply btn bg-sell-fill text-on-fill hover:bg-sell-fill-hover; }
+@utility btn-sm { height: 26px; padding-inline: 10px; font-size: 12px; }
+
+/* panel with a title bar, the building block of every screen */
+@utility panel { @apply rounded-lg border border-edge bg-panel; }
+@utility panel-head { @apply flex min-h-[34px] shrink-0 items-center gap-3 bg-raised px-3; }
+
+@layer components {
+  /* number box with its step buttons and unit */
+  .numbox { @apply flex h-[30px] items-stretch overflow-hidden rounded-md border border-line-strong bg-field transition-colors; }
+  .numbox:hover { border-color: var(--line-hover); }
+  .numbox:focus-within { border-color: var(--focus); box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus) 30%, transparent); }
+  .numbox input { @apply w-full min-w-0 flex-1 bg-transparent px-2 text-right font-mono text-[13px] font-medium text-bright outline-none placeholder:text-muted; font-variant-numeric: tabular-nums; }
+  .numbox input::placeholder { font-weight: 400; font-size: 12px; }
+  .numbox input:focus-visible { outline: none; }
+  .numbox .unit { @apply flex items-center pr-2 text-[12px] text-muted; }
+  .numbox button { @apply w-[24px] shrink-0 bg-raised text-[14px] leading-none text-ink2 transition-colors hover:bg-hover hover:text-bright; }
+  .numbox button.dec { order: -1; border-right: 1px solid var(--line-strong); }
+  .numbox button.inc { border-left: 1px solid var(--line-strong); }
+
+  /* switch made of joined cells */
+  .seg { @apply inline-flex h-[30px] shrink-0 gap-px overflow-hidden rounded-md border border-line-strong bg-line-strong; }
+  .seg > button { @apply flex-1 whitespace-nowrap bg-field px-3 text-[12px] font-medium text-muted transition-colors hover:bg-hover hover:text-text; }
+  .seg > button[aria-selected="true"], .seg > button[aria-pressed="true"] { @apply bg-active text-bright; }
+  .seg > button[data-tone="buy"][aria-selected="true"] { @apply bg-buy-soft text-buy; }
+  .seg > button[data-tone="sell"][aria-selected="true"] { @apply bg-sell-soft text-sell; }
+  .seg.wide { display: flex; height: 28px; }
+}
+
+@layer components {
+  /* a count is a notification badge */
+  .count { display: inline-flex; height: 17px; min-width: 17px; align-items: center; justify-content: center; gap: 3px; border-radius: 9px; background: #007acc; padding: 0 5px; font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums; line-height: 1; color: #fff; }
+  .count.warn { background: #b26a00; }
+  .count.quiet { background: var(--active); color: var(--text); }
+  /* product and side: plain lettering, no chip */
+  .tag { display: inline-flex; align-items: center; font-size: 12px; font-weight: 500; line-height: 1; }
+  /* MTM stands on its own, lifted off the bar */
+  .figure { display: inline-flex; height: 30px; align-items: center; gap: 9px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--panel); padding: 0 12px; white-space: nowrap; box-shadow: 0 3px 10px rgb(0 0 0 / 0.35), 0 1px 0 rgb(255 255 255 / 0.04) inset; }
+  .figure .num { font-size: 15px; }
+  .icon-btn { display: inline-flex; width: 30px; height: 28px; align-items: center; justify-content: center; gap: 4px; border-radius: 6px; background: var(--raised); color: var(--text); cursor: pointer; }
+  .icon-btn:hover { background: var(--active); color: var(--bright); }
+}
+
+@layer components {
+  /* one option in the Appearance panel */
+  .choice { position: relative; display: flex; min-height: 32px; align-items: center; justify-content: center; border: 1px solid var(--line-strong); border-radius: 4px; background: var(--field); padding: 4px; cursor: pointer; line-height: 1.2; }
+  .choice:hover { border-color: var(--line-hover); background: var(--hover); }
+  .choice[aria-pressed="true"] { border-color: var(--focus); box-shadow: 0 0 0 1px var(--focus); color: var(--bright); }
+  .choice .tick { position: absolute; top: -5px; right: -5px; border-radius: 50%; background: var(--focus); color: var(--panel); padding: 1px; }
+}
+
+@layer components {
+  /* the summary line above a page's tables */
+  .strip { display: flex; min-height: 38px; flex-wrap: wrap; align-items: center; gap: 8px 20px; border: 1px solid var(--edge); border-radius: 8px; background: var(--panel); padding: 5px 12px; }
+}
+
+@layer components {
+  /* quick filters: joined switches, nothing pressed means everything */
+  .fseg { display: inline-flex; height: 26px; align-items: stretch; overflow: hidden; border: 1px solid var(--line-strong); border-radius: 4px; background: var(--field); }
+  .fseg > button { min-width: 40px; padding: 0 10px; font-size: 12px; font-weight: 500; color: var(--muted); cursor: pointer; }
+  .fseg > button + button { border-left: 1px solid var(--line-strong); }
+  .fseg > button:hover { color: var(--bright); }
+  .fseg > button[aria-pressed="true"] { background: var(--active); color: var(--bright); }
+  .fseg > button[data-tone="buy"][aria-pressed="true"] { background: var(--buy-soft); color: var(--buy); }
+  .fseg > button[data-tone="sell"][aria-pressed="true"] { background: var(--sell-soft); color: var(--sell); }
+  /* tabs with a line under the chosen one */
+  .tabs { display: inline-flex; align-self: stretch; gap: 2px; }
+  .tabs > button { display: inline-flex; align-items: center; gap: 6px; border-bottom: 2px solid transparent; border-top: 2px solid transparent; padding: 0 10px; font-size: 12px; font-weight: 500; color: var(--muted); cursor: pointer; }
+  .tabs > button:hover { color: var(--bright); }
+  .tabs > button[aria-pressed="true"] { border-bottom-color: var(--focus); color: var(--bright); }
+}
+
+@layer components {
+  /* a pane title drawn as the open tab of its strip, as VS Code does */
+  .pane-strip { display: flex; min-height: 36px; align-items: stretch; gap: 12px; background: var(--raised); padding-right: 8px; }
+  .pane-strip > .pane-tab { display: flex; align-items: center; gap: 8px; border-top: 2px solid var(--focus); background: var(--panel); padding: 0 14px; font-size: 13px; font-weight: 600; color: var(--bright); white-space: nowrap; }
+  .pane-strip > :not(.pane-tab) { align-self: center; }
+  /* the app's own tooltip */
+  .tip { position: fixed; z-index: 60; max-width: 320px; border: 1px solid #454545; border-radius: 5px; background: #252526; padding: 6px 9px; font-size: 12px; line-height: 1.45; color: #e4e4e4; box-shadow: 0 4px 14px rgb(0 0 0 / 0.4); pointer-events: none; white-space: pre-line; }
+  .fseg > button { display: inline-flex; align-items: center; justify-content: center; gap: 5px; }
+}
+
+@layer components {
+  /* page tabs: all the same box, so every label sits on one line; the open one joins the page below */
+  .nav-tab { display: inline-flex; align-items: center; gap: 6px; border-radius: 6px 6px 0 0; padding: 0 11px; font-size: 13px; line-height: 1; color: var(--text); cursor: pointer; transition: background-color 0.12s; }
+  .nav-tab:hover { background: var(--raised); color: var(--bright); }
+  .nav-tab.on { background: var(--panel); color: var(--bright); box-shadow: inset 0 2px 0 var(--focus); }
+  /* a small block on the right of the top bar */
+  .top-chip { display: inline-flex; height: 28px; align-items: center; gap: 7px; border-radius: 6px; background: var(--raised); padding: 0 10px; font-size: 12px; line-height: 1; cursor: default; }
+  button.top-chip { cursor: pointer; }
+  button.top-chip:hover { background: var(--active); }
+}
+
+@layer components {
+  .fseg > button[data-tone="ce"] svg { color: var(--ce); }
+  .fseg > button[data-tone="pe"] svg { color: var(--pe); }
+  .fseg > button[data-tone="ce"][aria-pressed="true"] { background: color-mix(in srgb, var(--ce) 18%, transparent); color: var(--ce); }
+  .fseg > button[data-tone="pe"][aria-pressed="true"] { background: color-mix(in srgb, var(--pe) 18%, transparent); color: var(--pe); }
+}
+
+@layer components {
+  /* the frame: title bar and activity bar share one surface, so they read as a single shell round the work area */
+  .titlebar { display: flex; height: 44px; flex: none; align-items: stretch; gap: 8px; white-space: nowrap; background: var(--frame); border-bottom: 1px solid var(--frame-line); padding-right: 8px; }
+  .titlebar .brand { display: flex; width: 68px; flex: none; align-items: center; justify-content: center; }
+  .workbench { display: flex; min-height: 0; flex: 1; }
+  .rail { position: relative; display: flex; width: 68px; flex: none; flex-direction: column; overflow-y: auto; background: var(--frame); border-right: 1px solid var(--frame-line); padding: 4px 0; scrollbar-width: none; }
+  .rail > button { position: relative; display: flex; flex-direction: column; align-items: center; gap: 5px; z-index: 1; height: 54px; flex: none; justify-content: center; font-size: 11px; font-weight: 500; line-height: 1; color: var(--muted); cursor: pointer; transition: color 0.12s, background-color 0.12s; }
+  .rail > button:hover { color: var(--bright); background: var(--hover); }
+  .rail > button.on { color: var(--bright); }
+  .rail > button.on:hover { background: transparent; }
+  .rail > button svg { transition: transform 0.18s ease, color 0.18s; }
+  .rail > button.on svg { color: var(--buy); transform: translateY(-1px) scale(1.08); }
+  /* the highlight slides to the page you choose */
+  .rail-mark { position: absolute; left: 0; right: 0; top: 4px; height: 54px; border-left: 3px solid var(--focus); background: var(--bg); transition: transform 0.26s cubic-bezier(0.3, 0.8, 0.3, 1); }
+  .rail > button .count { position: absolute; top: 4px; right: 7px; height: 15px; min-width: 15px; padding: 0 4px; font-size: 10px; }
+  .top-chip.alarm { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--down) 55%, transparent); }
+  /* a named figure in the positions summary */
+  .stat { display: flex; min-width: 132px; flex: 1 1 132px; flex-direction: column; gap: 4px; border-radius: 6px; background: var(--raised); padding: 6px 10px; }
+  .stat-name { font-size: 11px; line-height: 1; color: var(--muted); white-space: nowrap; }
+  .stat-value { font-size: 14px; font-weight: 600; line-height: 1.2; color: var(--bright); white-space: nowrap; }
+  .selected-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; background: color-mix(in srgb, var(--focus) 18%, var(--panel)); padding: 5px 10px; font-size: 12px; color: var(--bright); }
+  .fseg > button[data-tone="up"][aria-pressed="true"] { background: var(--up-soft); color: var(--up); }
+  .fseg > button[data-tone="down"][aria-pressed="true"] { background: var(--down-soft); color: var(--down); }
+}
+
+@layer components {
+  /* editor-style tabs on a panel: the open one is the same surface as what is under it */
+  .pane-tabs { display: flex; min-width: 0; align-items: stretch; overflow-x: auto; scrollbar-width: none; }
+  .pane-tabs > .pane-tab { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; padding: 0 14px; font-size: 13px; line-height: 1; border-top: 2px solid transparent; border-right: 1px solid var(--line); background: transparent; font-weight: 500; color: var(--muted); cursor: pointer; }
+  .pane-tabs > .pane-tab:hover { color: var(--bright); }
+  .pane-tabs > .pane-tab[aria-selected="true"] { border-top-color: var(--focus); background: var(--panel); font-weight: 600; color: var(--bright); }
+  .pane-strip > .pane-tabs { align-self: stretch; }
+  /* the one Filter button and what is switched on beside it */
+  .filter-btn { display: inline-flex; height: 28px; flex: none; align-items: center; gap: 6px; border: 1px solid var(--line-strong); border-radius: 6px; background: var(--panel); padding: 0 11px; font-size: 12px; font-weight: 600; color: var(--text); cursor: pointer; }
+  .filter-btn:hover { border-color: var(--line-hover); color: var(--bright); }
+  .filter-btn.on { border-color: var(--focus); color: var(--bright); }
+  .applied { display: inline-flex; height: 22px; flex: none; align-items: center; gap: 5px; border-radius: 11px; background: color-mix(in srgb, var(--focus) 24%, var(--panel)); padding: 0 8px; font-size: 11px; font-weight: 500; color: var(--bright); cursor: pointer; }
+  .fseg.wide { display: flex; height: 28px; }
+  .fseg.wide > button { flex: 1; }
+}
+
+@layer components {
+  /* entry box with a symbol inside */
+  .field { display: flex; height: 34px; align-items: center; gap: 8px; border: 1px solid var(--line-strong); border-radius: 6px; background: var(--field); padding: 0 10px; transition: border-color 0.15s, box-shadow 0.15s; }
+  .field:hover { border-color: var(--line-hover); }
+  .field:focus-within { border-color: var(--focus); box-shadow: 0 0 0 3px color-mix(in srgb, var(--focus) 28%, transparent); }
+  .field > svg { flex: none; color: var(--muted); }
+  .field:focus-within > svg { color: var(--buy); }
+  .field > input { min-width: 0; flex: 1; background: transparent; font-size: 13px; color: var(--bright); outline: none; }
+  .field > input:focus-visible { outline: none; }
+  .field > input::placeholder { color: var(--faint); font-family: var(--font-ui); }
+  .field > button { flex: none; color: var(--muted); cursor: pointer; }
+  .field > button:hover { color: var(--bright); }
+  .totp { width: 72px; height: 24px; border: 1px solid var(--line-strong); border-radius: 5px; background: var(--field); padding: 0 7px; font-size: 12px; color: var(--bright); outline: none; }
+  .totp:focus { border-color: var(--focus); }
+  .avatar { display: inline-flex; width: 26px; height: 26px; flex: none; align-items: center; justify-content: center; border-radius: 7px; background: var(--active); font-size: 11px; font-weight: 600; color: var(--bright); }
+  /* funds */
+  .fund { display: flex; align-items: center; gap: 11px; border-radius: 8px; background: var(--raised); padding: 10px 12px; }
+  .fund-icon { display: inline-flex; width: 34px; height: 34px; flex: none; align-items: center; justify-content: center; border-radius: 8px; background: var(--panel); color: var(--buy); }
+  .meter { height: 6px; overflow: hidden; border-radius: 3px; background: var(--active); }
+  .meter > span { display: block; height: 100%; border-radius: 3px; background: var(--focus); transition: width 0.5s ease; }
+}
+
+@layer components {
+  /* call and put: coloured letters only */
+  .opt { display: inline-block; min-width: 2.2ch; font-size: 12.5px; font-weight: 600; color: var(--ce); }
+  .opt.pe { color: var(--pe); }
+}
+
+@layer components {
+  /* product: a solid block, one width. No border, shine or shadow. */
+  .prod { display: inline-flex; height: 19px; width: 44px; flex: none; align-items: center; justify-content: center; border-radius: 2px; background: var(--active); font-size: 11px; font-weight: 600; line-height: 1; color: var(--text); }
+  .prod.mis { color: var(--mis); }
+  .prod.nrml { color: var(--nrml); }
+  .prod.cnc { color: var(--cnc); }
+  .grid-t tbody tr.closed .prod { background: var(--raised); }
+  /* the one exclamation mark */
+  .flag { display: inline-flex; flex: none; border-radius: 50%; background: var(--down); fill: var(--panel); vertical-align: middle; }
+  .flag.warn { background: var(--warn-ink); }
+  .flag.info { background: var(--buy); }
+}
+
+@layer components {
+  .empty-mark { display: inline-flex; width: 44px; height: 44px; align-items: center; justify-content: center; border-radius: 12px; background: var(--raised); color: var(--muted); }
+}

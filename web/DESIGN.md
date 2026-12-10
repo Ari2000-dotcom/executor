@@ -1,12 +1,22 @@
 # Executor design
 
-Same system as the backtest app (see its DESIGN.md and src/index.css, copied here unchanged): top-bar app, VS Code dark palette,
-Inter 13px at weights 400 and 500, flat 10px panels, one blue accent, green and red only for buy/sell and profit/loss.
+A trading terminal that reads at a glance. Plain words, normal capitals, little decoration, no explanatory paragraphs
+on screen (put detail in a tooltip).
 
-Shell: 52px top bar (brand, Trade / Orders / Positions / Account with a 2px accent underline, cash and day P&L, live-feed dot,
-Activity popover, login). Pages stay mounted once opened. Content in a 1400px centred column. Thin footer with IP and contract count.
+- Colours and fonts: `src/styles/tokens.css`. Three themes and four fonts, chosen in the Display menu (`src/prefs.ts`).
+- Other styles: `src/styles/`. Font files: `src/assets/fonts/`.
+- Every table is `components/DataGrid.tsx` (TanStack Table): resize, sort and filter come with it. Icons are from lucide.
+- Graphite is measured from VS Code: grey canvas (#3c3c3c) behind dark containers (#1e1e1e), headers #303031, blue status bar.
+- Buy / sell: a solid Side badge and a soft row tint (strength in Appearance). Anything that needs explaining gets a `title`;
+  `components/Tooltips.tsx` draws it.
+- Row actions are filled tints of their colour; Exit all and Cancel all are solid red.
+- Orders are grouped by the hour, newest first.
+- Column widths never depend on content. Figures and their headings align right, words left.
+- Colour means something: blue buy, orange sell, green profit, red loss or danger, amber needs a look.
+- What can be done with a row is always visible, never only on hover.
+- The order ticket reads top to bottom, and its button states exactly what will be sent.
+- Numbers are typed or stepped in `NumBox`. The mouse wheel never changes a value.
 
-Trade: one sheet on the left (instrument search with live price, then the order), a sticky "This order" rail on the right with the
-order in plain words, margin check, the confirm toggle and the send button. Orders, Positions and Account are stat cards over a table.
+## Errors
 
-Errors: always title, what happened, what to do, then Angel One's own words last. Never a bare code.
+Always title, what happened, what to do, then Angel One's own words last. Never a bare code.

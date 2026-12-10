@@ -6,8 +6,8 @@ import { useAccounts } from "../hooks";
 import { useLtp } from "../ticks";
 import { loadSl, saveSl, slPlan } from "../slmath";
 import { ConfirmDialog } from "../components/Dialogs";
-import { Px } from "../components/Px";
-import { Badge, ErrorBox } from "../components/ui";
+import { Badge, ErrorBox, NumBox, Seg } from "../components/ui";
+import { Search } from "lucide-react";
 
 type Draft = { side: 0 | 1; product: number; otype: number; lots: string; price: string; trig: string; validity: number; tag: string };
 // Market, Limit and Stop loss limit. There is no stop loss market order anywhere in this app.
@@ -21,7 +21,7 @@ function useDebounced<T>(v: T, ms: number) {
 }
 
 export default function TradePage({ onLogin }: { onLogin: () => void }) {
-  const { loggedIn, session, log, good, fail, refresh, logs } = useApp();
+  const { loggedIn, session, log, good, fail, refresh } = useApp();
   const qc = useQueryClient();
   const [q, setQ] = useState("");
   const [open, setOpen] = useState(false);
@@ -105,11 +105,11 @@ export default function TradePage({ onLogin }: { onLogin: () => void }) {
   const plan = slPlan({ entryIsBuy: buy, ref: refPrice, mode: slMode, pct: slPct, price: slPrice, gap: slGap, tick: sel?.tick ?? 0.05 });
   const slSpec = slOn && !plan.error ? { trigger: plan.trigger.toFixed(2), price: plan.limit.toFixed(2) } : null;
 
-  const typeText = d.otype === 0 ? " at the market price" : d.otype === 1 ? ` at ${num(d.price) ? inr(num(d.price)) : "your limit price"} or better` :
-    ` with limit ${num(d.price) ? inr(num(d.price)) : "?"} once ${num(d.trig) ? inr(num(d.trig)) : "the trigger price"} is touched`;
-  const sentence = !sel ? "Pick an instrument to start." :
-    `${buy ? "Buy" : "Sell"} ${lotsOk ? `${units} units` : "?"} of ${sel.symbol}${typeText}. ${pairs[Math.min(d.product, 1)][0]}, ${d.validity === 0 ? "valid for the day" : "immediate or cancel"}.` +
-    (slOn && plan.trigger && plan.limit ? ` The moment it fills, a stop loss limit goes in: trigger ${inr(plan.trigger)}, limit ${inr(plan.limit)}.` : "");
+  // the button says exactly what will happen
+  const priceText = d.otype === 0 ? "at market" : d.otype === 1 ? `at ${num(d.price) ? inr(num(d.price)) : "your price"}` : `at ${num(d.price) ? inr(num(d.price)) : "your price"}, trigger ${num(d.trig) ? inr(num(d.trig)) : "?"}`;
+  const opt = /(CE|PE)$/.exec(sel?.symbol ?? "");
+  const contract = !sel ? "" : opt && sel.strike > 0 ? `${sel.name} ${sel.strike} ${opt[1]}` : sel.symbol;
+  const action = `${buy ? "Buy" : "Sell"} ${units || ""} ${contract} ${priceText}`.replace(/\s+/g, " ");
 
   const checkOnly = async () => {
     try { await api.check(order); return true; } catch (e) { setFormErr(asError(e)); return false; }
@@ -151,7 +151,7 @@ export default function TradePage({ onLogin }: { onLogin: () => void }) {
       }
       const r: PlaceResult = await api.place(o);
       const ids = r.orders.map((x) => x.orderid).join(", ");
-      const what = `${o.transactiontype} ${o.quantity} ${o.tradingsymbol}`;
+      const what = `${o.transactiontype === "BUY" ? "Buy" : "Sell"} ${o.quantity} ${o.tradingsymbol}`;
       if (r.error) {
         fail({ ...r.error, title: `Only ${r.orders.length} order${r.orders.length > 1 ? "s" : ""} confirmed. ${r.unsent} units ${r.unsure ? "may or may not have gone" : "were NOT sent"}`, message: `${r.error.title}. ${r.error.message}`, hint: `Sent: ${ids}. Check the Orders page, then send the rest again.` });
       } else {
@@ -179,6 +179,7 @@ export default function TradePage({ onLogin }: { onLogin: () => void }) {
     try { setMargin("Rs " + inr((await api.margin(order)).required)); } catch (e) { setMargin(""); fail(e); }
   };
 
+  const tone = buy ? "buy" : "sell";
   const list = hits.data ?? [];
   const onKey = (e: React.KeyboardEvent) => {
     if (!list.length) return;
@@ -189,180 +190,153 @@ export default function TradePage({ onLogin }: { onLogin: () => void }) {
   };
 
   return (
-    <div className="page mx-auto grid max-w-[1400px] gap-5 px-6 pb-10 pt-6 lg:grid-cols-[minmax(0,1fr)_360px]">
-      <div className="space-y-5">
-        {/* ---------- instrument */}
-        <section className="card" ref={box}>
-          <div className="sect mb-3">Instrument</div>
-          <div className="relative">
-            <input className="input" value={q} placeholder="Search, for example NIFTY 26000 CE, BANKNIFTY FUT or SBIN" autoComplete="off" spellCheck={false}
-              onChange={(e) => { setQ(e.target.value); setOpen(true); }} onFocus={() => setOpen(true)} onKeyDown={onKey} />
-            {open && dq.length >= 2 && (
-              <div className="absolute left-0 right-0 top-full z-20 mt-1 max-h-[320px] overflow-y-auto rounded-[8px] border border-line-input bg-[#2d2d2d] p-1 shadow-2xl">
-                {hits.isError ? <div className="px-3 py-3 text-[13px] text-muted">{asError(hits.error).message}</div> :
-                  hits.isLoading ? <div className="px-3 py-3 text-[13px] text-muted">Searching...</div> :
-                  !list.length ? <div className="px-3 py-3 text-[13px] text-muted">Nothing matches. Try fewer words.</div> :
-                  list.map((i, n) => (
-                    <button key={i.exchange + i.token} onMouseEnter={() => setCursor(n)} onClick={() => pick(i)}
-                      className={`flex w-full items-center gap-3 rounded-[5px] px-3 py-1.5 text-left ${n === cursor ? "bg-sel" : ""}`}>
-                      <span className="min-w-0 flex-1">
-                        <span className="block truncate text-[13px] text-bright">{i.symbol}</span>
-                        <span className="block truncate text-xs text-muted">{i.name}{i.expiry ? `  expiry ${i.expiry}  lot ${i.lot}` : ""}</span>
-                      </span>
-                      <Badge tone="muted">{i.exchange}</Badge>
-                    </button>
-                  ))}
-              </div>
-            )}
+    <div className="page mx-auto w-full max-w-[460px] px-3 py-4">
+      {/* ---------- search */}
+      <div className="relative mb-2" ref={box}>
+        <label className="flex h-[32px] items-center gap-2 rounded-md border border-line-strong bg-field px-2.5 focus-within:border-focus">
+          <Search size={14} aria-hidden className="text-muted" />
+          <input className="min-w-0 flex-1 bg-transparent text-[13px] text-bright outline-none placeholder:text-muted" value={q} placeholder="Search instrument, for example NIFTY 26000 CE" aria-label="Search instrument" autoComplete="off" spellCheck={false}
+            onChange={(e) => { setQ(e.target.value); setOpen(true); }} onFocus={() => setOpen(true)} onKeyDown={onKey} />
+        </label>
+        {open && dq.length >= 2 && (
+          <div className="panel absolute left-0 right-0 top-full z-20 mt-1 max-h-[300px] overflow-y-auto !border-line-strong shadow-pop">
+            {hits.isError ? <div className="px-3 py-3 text-muted">{asError(hits.error).message}</div> :
+              hits.isLoading ? <div className="px-3 py-3 text-muted">Searching...</div> :
+              !list.length ? <div className="px-3 py-3 text-muted">Nothing matches. Try fewer words.</div> :
+              list.map((i, n) => (
+                <button key={i.exchange + i.token} onMouseEnter={() => setCursor(n)} onClick={() => pick(i)}
+                  className={`flex w-full items-center gap-3 border-b border-line px-3 py-1.5 text-left ${n === cursor ? "bg-active" : ""}`}>
+                  <span className="min-w-0 flex-1">
+                    <span className="num block truncate font-medium text-bright">{i.symbol}</span>
+                    <span className="block truncate text-[11px] text-muted">{i.name}{i.expiry ? `  expiry ${i.expiry}  lot ${i.lot}` : ""}</span>
+                  </span>
+                  <Badge tone="muted">{i.exchange}</Badge>
+                </button>
+              ))}
           </div>
-          {session?.scripNote && <div className="mt-2 text-xs text-muted">{session.scripNote}</div>}
-          {sel && (
-            <div className="mt-4 flex items-end justify-between gap-4 rounded-[8px] bg-bg px-4 py-3">
-              <div className="min-w-0">
-                <div className="truncate text-[18px] text-bright" style={{ letterSpacing: "-0.01em" }}>{sel.symbol}</div>
-                <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-muted">
-                  <Badge tone="accent">{sel.exchange}</Badge><span>{sel.name}</span>
-                  {sel.expiry && <span>expiry {sel.expiry}</span>}{sel.strike > 0 && <span>strike {sel.strike}</span>}<span>lot {sel.lot}</span>
-                </div>
-              </div>
-              <div className="text-right">
-                <div className="text-xs text-muted">Last price</div>
-                <div className="text-[24px] text-bright" style={{ letterSpacing: "-0.01em" }}>{ltp ? <Px value={ltp} /> : loggedIn ? "..." : "-"}</div>
-              </div>
-            </div>
-          )}
-        </section>
-
-        {/* ---------- order */}
-        <section className="card space-y-4">
-          <div className="sect">Order</div>
-          <div className="grid grid-cols-2 gap-2">
-            {(["Buy", "Sell"] as const).map((s, i) => {
-              const on = d.side === i;
-              return (
-                <button key={s} onClick={() => set({ side: i as 0 | 1 })}
-                  className={`h-[44px] rounded-[8px] border text-[14px] transition-colors ${on ? (i === 0 ? "border-up/50 bg-up/15 text-up" : "border-down/50 bg-down/15 text-down") : "border-line-input text-muted hover:bg-panel2"}`}>{s}</button>
-              );
-            })}
-          </div>
-          <div className="grid gap-4 sm:grid-cols-2">
-            <div><span className="label">Product</span>
-              <Seg3 value={d.product} onChange={(v) => set({ product: v })} items={pairs.map((p, i) => ({ id: i, label: p[0] }))} /></div>
-            <div><span className="label">Order type</span>
-              <Seg3 value={d.otype} onChange={(v) => set({ otype: v })} items={OLABEL.map((l, i) => ({ id: i, label: l }))} /></div>
-          </div>
-          <div className="grid gap-3 sm:grid-cols-3">
-            <label><span className="label">Lots</span>
-              <input className="input num" value={d.lots} inputMode="numeric" onChange={(e) => set({ lots: e.target.value })} />
-              <span className="mt-1 block text-xs text-muted">{sel ? (lotsOk ? `${units} units, lot size ${sel.lot}` : `1 lot = ${sel.lot} units`) : "Pick an instrument"}</span></label>
-            {needsPrice && <label><span className="label">{d.otype === 2 ? "Limit price" : "Price"}</span>
-              <input className="input num" value={d.price} inputMode="decimal" onChange={(e) => set({ price: e.target.value })} />
-              <span className="mt-1 block text-xs text-muted">{sel ? `tick ${sel.tick}` : ""}</span></label>}
-            {needsTrig && <label><span className="label">Trigger price</span>
-              <input className="input num" value={d.trig} inputMode="decimal" onChange={(e) => set({ trig: e.target.value })} /></label>}
-          </div>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <div><span className="label">Validity</span>
-              <Seg3 value={d.validity} onChange={(v) => set({ validity: v })} items={[{ id: 0, label: "Day" }, { id: 1, label: "IOC" }]} />
-              <span className="mt-1 block text-xs text-muted">{d.validity === 0 ? "Stays open until the market closes." : "IOC fills what it can right now and cancels the rest."}</span></div>
-            <label><span className="label">Tag (optional)</span>
-              <input className="input" value={d.tag} maxLength={19} placeholder="under 20 characters" onChange={(e) => set({ tag: e.target.value })} /></label>
-          </div>
-        </section>
-
-        {/* ---------- stop loss with the entry */}
-        <section className="card space-y-3">
-          <label className="flex cursor-pointer items-center gap-2">
-            <input type="checkbox" checked={slOn} onChange={(e) => { setSlOn(e.target.checked); setFormErr(null); }} className="accent-[#3794ff]" />
-            <span className="sect">Stop loss limit with this order</span>
-          </label>
-          {!slOn ? <p className="text-xs text-muted">Angel One has no single call for an entry plus a stop loss. Switch this on and Executor listens for the fill on the live order feed and places the stop loss limit order the moment the fill is reported, for exactly the quantity that filled.</p> : (
-            <>
-              <div className="grid gap-3 sm:grid-cols-2">
-                <div><span className="label">Set the trigger by</span>
-                  <Seg3 value={slMode === "pct" ? 0 : 1} onChange={(v) => setSlMode(v === 0 ? "pct" : "price")} items={[{ id: 0, label: "% from entry" }, { id: 1, label: "Price" }]} /></div>
-                {slMode === "pct"
-                  ? <label><span className="label">Distance %</span><input className="input num" value={slPct} inputMode="decimal" onChange={(e) => setSlPct(e.target.value)} /></label>
-                  : <label><span className="label">Trigger price</span><input className="input num" value={slPrice} inputMode="decimal" onChange={(e) => setSlPrice(e.target.value)} /></label>}
-              </div>
-              <div className="grid gap-3 sm:grid-cols-3">
-                <label><span className="label">Gap in rupees</span>
-                  <input className="input num" value={slGap} placeholder="for example 5" inputMode="decimal" onChange={(e) => setSlGap(e.target.value)} />
-                  <span className="mt-1 block text-xs text-muted">Trigger to limit</span></label>
-                <div><span className="label">Trigger</span><div className="num flex h-[34px] items-center rounded-[6px] bg-bg px-2.5 text-bright">{plan.trigger ? inr(plan.trigger) : "-"}</div></div>
-                <div><span className="label">Limit</span><div className="num flex h-[34px] items-center rounded-[6px] bg-bg px-2.5 text-bright">{plan.limit ? inr(plan.limit) : "-"}</div></div>
-              </div>
-              <p className="text-xs text-muted">The stop loss is a {buy ? "SELL" : "BUY"} stop loss limit. If the price jumps past the trigger it can only fill between the trigger and the limit, so a bigger gap fills more easily in a fast move and a smaller gap protects the price. Example: sold at 10, 50% gives trigger 15, a gap of 5 gives limit 20.</p>
-              {plan.error && (slGap || slPrice) && <p className="text-xs text-down">{plan.error}</p>}
-            </>
-          )}
-        </section>
+        )}
+        {session?.scripNote && <div className="mt-1 text-[11px] text-muted">{session.scripNote}</div>}
       </div>
 
-      {/* ---------- rail */}
-      <aside className="space-y-5 lg:sticky lg:top-6 lg:self-start">
-        {accts.length > 1 && (
-          <section className="card space-y-2">
-            <div className="sect">Send to</div>
-            <div className="space-y-1.5">
-              {accts.map((a) => {
-                const on = targets.includes(a.id);
-                return (
-                  <div key={a.id} className="flex items-center gap-2 text-[13px]">
-                    <label className="flex flex-1 cursor-pointer items-center gap-2">
-                      <input type="checkbox" className="accent-[#3794ff]" checked={on} onChange={() => togglePick(a.id)} />
-                      <span className={on ? "text-bright" : "text-muted"}>{a.label}</span>
-                      <span className={`h-1.5 w-1.5 rounded-full ${a.loggedIn ? "bg-up" : "bg-down"}`} title={a.loggedIn ? "Logged in" : "Not logged in"} />
-                      {a.proxy.set && <span className="text-[10px] text-muted" title={a.proxy.status?.ip ? `Orders go out from ${a.proxy.status.ip}` : "Through a proxy"}>proxy</span>}
-                    </label>
-                    {on && multi && (
-                      <label className="flex items-center gap-1 text-xs text-muted">
-                        <input className="input num !h-[26px] !w-[52px] !px-1.5 text-center" inputMode="numeric" value={lotsFor(a.id)} onChange={(e) => setLotsBy((x) => ({ ...x, [a.id]: e.target.value }))} />lots
-                      </label>
-                    )}
-                  </div>
-                );
-              })}
+      {/* ---------- order window */}
+      <section className="panel overflow-hidden !border-line-strong shadow-pop">
+        <header className={`flex min-h-[48px] items-center gap-3 px-3 py-2 text-on-fill ${buy ? "bg-buy-fill" : "bg-sell-fill"}`}>
+          <div className="min-w-0 flex-1">
+            <div className="truncate text-[14px] font-semibold leading-tight">{sel ? contract : "No instrument chosen"}</div>
+            <div className="mt-0.5 truncate text-[11px] leading-tight opacity-80">{sel ? `${sel.exchange}${sel.expiry ? ` · ${sel.expiry}` : ""} · lot ${sel.lot}` : "Search above to start"}</div>
+          </div>
+          {sel && <div className="num text-[16px] font-semibold">{ltp ? inr(ltp) : loggedIn ? "..." : "-"}</div>}
+          <div className="flex overflow-hidden rounded-md bg-black/25 p-0.5" role="group" aria-label="Side">
+            {(["Buy", "Sell"] as const).map((x, i) => (
+              <button key={x} type="button" onClick={() => set({ side: i as 0 | 1 })} aria-pressed={d.side === i}
+                className={`h-[22px] w-[40px] rounded-sm text-[12px] font-semibold ${d.side === i ? "bg-on-fill text-black" : "text-on-fill opacity-75 hover:opacity-100"}`}>{x}</button>
+            ))}
+          </div>
+        </header>
+
+        <div className="space-y-3 p-3">
+          <div className="grid grid-cols-2 gap-2">
+            <div><span className="label">Product</span>
+              <Seg value={d.product} onChange={(v) => set({ product: v })} items={pairs.map((p, i) => ({ id: i, label: p[0] }))} /></div>
+            <div><span className="label">Validity</span>
+              <Seg value={d.validity} onChange={(v) => set({ validity: v })} items={[{ id: 0, label: "Day", hint: "Stays open until the market closes" }, { id: 1, label: "IOC", hint: "Fills what it can right now and cancels the rest" }]} /></div>
+          </div>
+
+          <div className="grid grid-cols-3 items-start gap-2">
+            <div><span className="label">Lots</span>
+              <NumBox label="Lots" value={d.lots} onChange={(v) => set({ lots: v })} step={1} min={1} />
+              {sel && <span className="num mt-1 block text-[11px] text-muted">{lotsOk ? `= ${units} qty` : `1 lot = ${sel.lot}`}</span>}</div>
+            <div className={needsPrice ? "" : "opacity-45"}><span className="label">{d.otype === 2 ? "Limit price" : "Price"}</span>
+              {needsPrice
+                ? <NumBox label="Price" value={d.price} onChange={(v) => set({ price: v })} step={sel?.tick || 0.05} seed={ltp} />
+                : <div className="flex h-[30px] items-center justify-end rounded-md border border-line-strong px-2 text-[12px] text-muted">Market</div>}</div>
+            <div className={needsTrig ? "" : "opacity-45"}><span className="label">Trigger</span>
+              {needsTrig
+                ? <NumBox label="Trigger price" value={d.trig} onChange={(v) => set({ trig: v })} step={sel?.tick || 0.05} seed={ltp} />
+                : <div className="flex h-[30px] items-center justify-end rounded-md border border-line-strong px-2 text-[12px] text-muted">-</div>}</div>
+          </div>
+
+          <div><span className="label">Order type</span>
+            <Seg value={d.otype} onChange={(v) => set({ otype: v })} items={OLABEL.map((l, i) => ({ id: i, label: l }))} /></div>
+
+          <div className="flex items-center justify-between gap-3">
+            <label className="flex cursor-pointer items-center gap-2 text-[13px] font-medium text-bright" title="Placed the moment your entry fills, for exactly the quantity that filled">
+              <input type="checkbox" checked={slOn} onChange={(e) => { setSlOn(e.target.checked); setFormErr(null); }} />
+              Stop loss
+            </label>
+            <input className="h-[26px] w-[160px] rounded-md border border-line-strong bg-field px-2 text-[12px] text-bright outline-none placeholder:text-muted focus:border-focus" value={d.tag} maxLength={19} aria-label="Tag" placeholder="Tag (optional)" onChange={(e) => set({ tag: e.target.value })} />
+          </div>
+
+          {slOn && (
+            <div className="space-y-2 rounded-md border border-line bg-raised p-2">
+              <div className="grid grid-cols-3 gap-2">
+                <div><span className="label">Set by</span>
+                  <Seg value={slMode === "pct" ? 0 : 1} onChange={(v) => setSlMode(v === 0 ? "pct" : "price")} items={[{ id: 0, label: "%" }, { id: 1, label: "Price" }]} /></div>
+                {slMode === "pct"
+                  ? <div><span className="label">Distance</span><NumBox label="Distance percent" value={slPct} onChange={setSlPct} step={1} unit="%" /></div>
+                  : <div><span className="label">Trigger</span><NumBox label="Stop loss trigger price" value={slPrice} onChange={setSlPrice} step={sel?.tick || 0.05} seed={ltp} /></div>}
+                <div title="Rupees between the trigger and the limit. A bigger gap fills more easily in a fast move"><span className="label">Gap (Rs)</span>
+                  <NumBox label="Gap in rupees" value={slGap} onChange={setSlGap} step={0.5} placeholder="e.g. 5" /></div>
+              </div>
+              {plan.error && (slGap || slPrice)
+                ? <p className="text-[12px] text-down">{plan.error}</p>
+                : <p className="num text-[12px] text-muted">{buy ? "Sells" : "Buys back"} at trigger <b className="text-bright">{plan.trigger ? inr(plan.trigger) : "-"}</b>, limit <b className="text-bright">{plan.limit ? inr(plan.limit) : "-"}</b></p>}
             </div>
-            <p className="text-xs text-muted">{multi ? `One order goes to ${targets.length} account${targets.length > 1 ? "s" : ""} at the same moment, each through its own login and proxy. One failing does not stop the others.` : "Tick more accounts to send the same order to all of them."}</p>
-          </section>
-        )}
-        <section className="card space-y-4">
-          <div className="sect">This order</div>
-          <p className={`text-[14px] leading-snug ${sel ? "text-bright" : "text-muted"}`}>{sentence}</p>
-          <dl className="space-y-1.5 text-[13px]">
-            <Line k="Type" v={`${KIND[OTYPES[d.otype]]}  ·  ${PRODUCT[pairs[Math.min(d.product, 1)][1]]}`} />
-            <Line k="Quantity" v={units ? `${units} units` : "-"} />
-            {pieces.length > 1 && <Line k="Will go out as" v={`${pieces.length} orders`} />}
-            {pieces.length > 1 && <div className="text-right text-xs text-warn-ink">{pieces.join(" + ")}<br /><span className="text-muted">exchange limit {max} per order</span></div>}
-            {slOn && <Line k="Stop loss" v={plan.trigger && plan.limit ? `${inr(plan.trigger)} / ${inr(plan.limit)}` : "-"} />}
-            <Line k={d.otype === 0 ? "Approx. value" : "Order value"} v={value ? "Rs " + inr(value) : "-"} />
-            <Line k="Margin needed" v={margin || "-"} action={<button className="link text-xs disabled:opacity-40" disabled={!loggedIn || !sel} onClick={checkMargin}>Check</button>} />
-          </dl>
+          )}
+
+          {accts.length > 1 && (
+            <div>
+              <span className="label">Send to</span>
+              <div className="max-h-[184px] divide-y divide-line overflow-y-auto rounded-md border border-line">
+                {accts.map((a) => {
+                  const on = targets.includes(a.id);
+                  return (
+                    <div key={a.id} className="flex h-[30px] items-center gap-2 px-2 text-[12px]">
+                      <label className="flex cursor-pointer items-center gap-2">
+                        <input type="checkbox" checked={on} onChange={() => togglePick(a.id)} />
+                        <span className={on ? "text-bright" : "text-muted"}>{a.label}</span>
+                      </label>
+                      {!a.loggedIn && <span className="text-down">not logged in</span>}
+                      {a.proxy.set && <span className="text-muted" title={a.proxy.status?.ip ? `Orders go out from ${a.proxy.status.ip}` : "Through a proxy"}>via proxy</span>}
+                      {on && multi && (
+                        <label className="ml-auto flex items-center gap-1.5 text-muted">
+                          <input className="input num !h-[22px] !w-[52px] !px-1.5 text-right" inputMode="numeric" value={lotsFor(a.id)} onChange={(e) => setLotsBy((x) => ({ ...x, [a.id]: e.target.value }))} />lots
+                        </label>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {pieces.length > 1 && <p className="num text-[12px] text-warn-ink" title={`Exchange limit ${max} per order`}>Goes as {pieces.length} orders: {pieces.join(" + ")}</p>}
           <ErrorBox error={formErr} />
-          {!loggedIn && <div className="rounded-[6px] bg-warn px-3 py-2 text-[13px] text-warn-ink">You are not logged in. <button className="underline" onClick={onLogin}>Log in</button> to send orders.</div>}
-          <p className="text-xs text-muted">You always get a review box before anything goes to the exchange.</p>
-          <button disabled={(multi ? false : !loggedIn) || !sel || busy || cool} onClick={submit}
-            className={`h-[42px] w-full rounded-[8px] text-[14px] text-white transition duration-150 active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-40 ${buy ? "bg-[#1f8a70] hover:bg-[#25a085]" : "bg-[#c0392b] hover:bg-[#d4473a]"}`}>
-            {busy ? "Sending..." : cool ? "Sent" : `Review ${buy ? "buy" : "sell"} order${multi ? ` for ${targets.length} account${targets.length > 1 ? "s" : ""}` : ""}`}
-          </button>
-        </section>
-        <section className="card">
-          <div className="sect mb-2">Latest activity</div>
-          {logs.length === 0 ? <div className="text-[13px] text-muted">Nothing yet.</div> :
-            <ul className="space-y-1.5">{logs.slice(0, 6).map((l) => (
-              <li key={l.id} className="flex gap-2 text-xs">
-                <span className="num w-[56px] shrink-0 text-muted">{l.t}</span>
-                <span className={l.level === "error" ? "text-down" : l.level === "ok" ? "text-up" : l.level === "warn" ? "text-warn-ink" : "text-ink2"}>{l.msg}</span>
-              </li>))}</ul>}
-        </section>
-      </aside>
+        </div>
+
+        <footer className="flex min-h-[48px] items-center gap-3 border-t border-line bg-raised px-3 py-2">
+          <div className="num min-w-0 flex-1 text-[12px] leading-snug text-muted">
+            <div>{d.otype === 0 ? "Approx." : "Value"} <b className="text-bright">{value ? "Rs " + inr(value) : "-"}</b></div>
+            <div className="flex items-center gap-1.5">Margin <b className="text-bright">{margin || "-"}</b>
+              <button className="link disabled:opacity-40" disabled={!loggedIn || !sel} onClick={checkMargin}>Check</button></div>
+            <div className="text-[11px]">You review it before it is sent.</div>
+          </div>
+          {!loggedIn && !multi ? (
+            <button className="btn-primary !h-[32px] !px-4" onClick={onLogin}>Log in to trade</button>
+          ) : (
+            <button disabled={!sel || busy || cool} onClick={submit} title={sel ? action : "Pick an instrument first"}
+              className={`${tone === "buy" ? "btn-buy" : "btn-sell"} !h-[32px] min-w-[120px] !font-semibold`}>
+              {busy ? "Sending..." : cool ? "Sent" : `${buy ? "Buy" : "Sell"}${units ? ` ${units}` : ""}${multi ? ` × ${targets.length}` : ""}`}
+            </button>
+          )}
+        </footer>
+      </section>
 
       {pending && (
-        <ConfirmDialog title={`${pending.transactiontype === "BUY" ? "Buy" : "Sell"} ${pending.tradingsymbol}`} action={Array.isArray(pending._accounts) ? `Send to ${(pending._accounts as string[]).length} accounts` : `Send ${pieces.length > 1 ? pieces.length + " orders " : ""}to exchange`}
+        <ConfirmDialog tone={pending.transactiontype === "BUY" ? "buy" : "sell"} title={`${pending.transactiontype === "BUY" ? "Buy" : "Sell"} ${pending.tradingsymbol}`} action={Array.isArray(pending._accounts) ? `Send to ${(pending._accounts as string[]).length} accounts` : `Send ${pieces.length > 1 ? pieces.length + " orders " : ""}to exchange`}
           onClose={() => setPending(null)} onYes={() => send(pending)}
           body={<>
-            <div className={`mb-3 text-[15px] ${pending.transactiontype === "BUY" ? "text-up" : "text-down"}`}>{String(pending.transactiontype)} {String(pending.quantity)} units</div>
+            <div className={`mb-3 text-[15px] ${pending.transactiontype === "BUY" ? "text-buy" : "text-sell"}`}>{pending.transactiontype === "BUY" ? "Buy" : "Sell"} {String(pending.quantity)} units</div>
             {KIND[String(pending.ordertype)]}{num(pending.price) > 0 ? ` at ${inr(num(pending.price))}` : ""}{num(pending.triggerprice) > 0 ? `, trigger ${inr(num(pending.triggerprice))}` : ""}
             {"\n"}{PRODUCT[String(pending.producttype)]}, {pending.duration === "DAY" ? "valid for the day" : "immediate or cancel"}
             {Array.isArray(pending._accounts) ? `\n\nTo ${(pending._accounts as string[]).length} accounts:\n` + (pending._accounts as string[]).map((id) => `${accts.find((a) => a.id === id)?.label ?? id}: ${unitsFor(id)} units (${lotsFor(id)} lots)`).join("\n") : ""}
@@ -376,26 +350,6 @@ export default function TradePage({ onLogin }: { onLogin: () => void }) {
           onYes={() => { const o = dup.order; setDup(null); sending.current = false; send({ ...o, allow_duplicate: true }); }}
           body={`${dup.text}\n\nThis may be a double click. Check the Orders page first. Send another identical order only if you really want two.`} />
       )}
-    </div>
-  );
-}
-
-function Seg3({ value, onChange, items }: { value: number; onChange: (v: number) => void; items: { id: number; label: string }[] }) {
-  return (
-    <div className="flex h-[34px] gap-0.5 rounded-[7px] bg-bg p-0.5">
-      {items.map((it) => (
-        <button key={it.id} onClick={() => onChange(it.id)}
-          className={`flex-1 rounded-[5px] px-2 text-[13px] transition-colors ${it.id === value ? "bg-[#3a3d41] text-bright" : "text-muted hover:bg-panel2 hover:text-text"}`}>{it.label}</button>
-      ))}
-    </div>
-  );
-}
-
-function Line({ k, v, action }: { k: string; v: string; action?: React.ReactNode }) {
-  return (
-    <div className="flex items-center justify-between gap-3">
-      <dt className="text-muted">{k}</dt>
-      <dd className="num flex items-center gap-2 text-text">{v}{action}</dd>
     </div>
   );
 }

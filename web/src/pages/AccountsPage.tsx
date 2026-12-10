@@ -1,133 +1,116 @@
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { api, asError, getAccount, setAccount, type AccountForm, type AccountRow, type ApiError } from "../api";
+import { CircleCheck, Eye, LogIn, Network, Pencil, Search, Trash2, TriangleAlert, UserPlus, Users } from "lucide-react";
+import { api, getAccount, setAccount, type AccountRow } from "../api";
 import { useApp } from "../store";
 import { useAccounts } from "../hooks";
-import { Badge, Empty, ErrorBox, PageHeader } from "../components/ui";
+import AccountDialog, { BLANK, type Draft } from "../components/AccountForm";
+import DataGrid, { type Col } from "../components/DataGrid";
+import { ConfirmDialog } from "../components/Dialogs";
+import { Empty } from "../components/ui";
 
-const BLANK: AccountForm = { label: "", client: "", api_key: "", pin: "", totp_secret: "", proxy: { address: "", user: "", pass: "", ip: "", base: "", all: false } };
-
-const Dot = ({ on, title }: { on: boolean; title: string }) => <span title={title} className={`inline-block h-2 w-2 rounded-full ${on ? "bg-up" : "bg-[#555]"}`} />;
+type Tab = "all" | "in" | "out";
 
 export default function AccountsPage() {
   const { good, fail } = useApp();
   const qc = useQueryClient();
   const list = useAccounts();
   const active = getAccount();
-  const [form, setForm] = useState<(AccountForm & { editing?: string }) | null>(null);
-  const [err, setErr] = useState<ApiError | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [form, setForm] = useState<Draft | null>(null);
+  const [drop, setDrop] = useState<AccountRow | null>(null);
   const [code, setCode] = useState<Record<string, string>>({});
-  const [loginBusy, setLoginBusy] = useState<string | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [tab, setTab] = useState<Tab>("all");
+  const [q, setQ] = useState("");
 
   const refresh = () => qc.invalidateQueries({ queryKey: ["accounts"] });
   const edit = (a: AccountRow) =>
     setForm({ editing: a.id, id: a.id, label: a.label, client: a.client, api_key: "", pin: "", totp_secret: "",
       proxy: { address: a.proxy.address, user: a.proxy.user, pass: "", ip: a.proxy.ip, base: a.proxy.base, all: a.proxy.all } });
-
-  const save = async () => {
-    if (!form) return;
-    setBusy(true); setErr(null);
-    try {
-      const { editing, ...body } = form;
-      const r = await api.saveAccount(body);
-      good(editing ? "Account saved" : "Account added", `${r.label} (${r.client}). ${r.totpAuto ? "It logs in by itself." : "Log it in with a TOTP code."}`);
-      setForm(null); refresh();
-    } catch (e) { setErr(asError(e)); } finally { setBusy(false); }
-  };
   const remove = async (a: AccountRow) => {
-    if (!confirm(`Remove ${a.label}? Its saved login details are deleted from this computer. Orders already placed stay at Angel One.`)) return;
     try {
       await api.removeAccount(a.id);
       if (a.id === active) setAccount("main"); else refresh();
     } catch (e) { fail(e); }
   };
   const login = async (a: AccountRow) => {
-    setLoginBusy(a.id);
+    setBusy(a.id);
     try { await api.loginAccount(a.id, code[a.id] ?? ""); good("Logged in", a.label); setCode((c) => ({ ...c, [a.id]: "" })); refresh(); }
-    catch (e) { fail(e); } finally { setLoginBusy(null); }
+    catch (e) { fail(e); } finally { setBusy(null); }
   };
 
-  const rows = list.data ?? [];
-  const setP = (p: Partial<AccountForm["proxy"]>) => setForm((f) => (f ? { ...f, proxy: { ...f.proxy, ...p } } : f));
-  const keep = (what: string) => (form?.editing ? `Leave blank to keep the saved ${what}` : "");
+  const all = list.data ?? [];
+  const words = q.trim().toLowerCase();
+  const rows = all.filter((a) => (tab === "all" || (tab === "in") === a.loggedIn) && (!words || `${a.label} ${a.client}`.toLowerCase().includes(words)));
+  const logged = all.filter((a) => a.loggedIn).length;
+  const tabs = [
+    { id: "all" as const, label: "All accounts", n: all.length, icon: Users },
+    { id: "in" as const, label: "Logged in", n: logged, icon: CircleCheck },
+    { id: "out" as const, label: "Needs login", n: all.length - logged, icon: TriangleAlert },
+  ];
+
+  const cols: Col<AccountRow>[] = [
+    { id: "instrument", head: "Account", size: 230, value: (a) => a.label, cell: (a) => (
+      <>
+        <span className="flex flex-col gap-1 leading-none">
+          <span className="font-semibold text-bright">{a.label}{a.id === active && <span className="ml-2 text-[11px] font-medium text-buy">On screen</span>}</span>
+          <span className="num text-[11px] text-muted">{a.client || "No client code"}{a.main ? " · from .env" : ""}</span>
+        </span>
+      </>
+    ) },
+    { id: "status", head: "Login", size: 150, value: (a) => (a.loggedIn ? "Logged in" : "Needs login"), cell: (a) => (
+      a.loggedIn ? <span className="chip ok">Logged in{a.since ? ` ${a.since}` : ""}</span>
+        : <span className="chip partly">Needs login</span>) },
+    { id: "feed", head: "Order updates", size: 128, drop: 2, value: (a) => (a.wsConnected ? 1 : 0), cell: (a) => (
+      <span className={a.wsConnected ? "text-up" : "text-muted"}>{a.wsConnected ? "Live" : "Off"}</span>) },
+    { id: "proxy", head: "Orders go out from", size: 190, drop: 3, value: (a) => (a.proxy.set ? a.proxy.status?.ip || a.proxy.address : ""), cell: (a) => (
+      !a.proxy.set ? <span className="text-muted">This computer</span>
+        : a.proxy.status?.problem ? <span className="state text-down" title={a.proxy.status.problem}><TriangleAlert size={14} aria-hidden />Proxy problem</span>
+        : <span className="state"><Network size={14} aria-hidden className="text-up" /><span className="num">{a.proxy.status?.checked ? a.proxy.status.ip : "Checking"}</span></span>) },
+    { id: "key", head: "API key", size: 96, drop: 1, cell: (a) => <span className="num text-muted">{a.apiKey || "-"}</span> },
+    { id: "act", head: "Actions", size: 376, compact: 276, pin: true, align: "right", cell: (a) => (
+      <>
+        {!a.loggedIn && !a.totpAuto && (
+          <input className="num totp" placeholder="TOTP" aria-label={`TOTP code for ${a.label}`} inputMode="numeric" maxLength={6} value={code[a.id] ?? ""}
+            onChange={(e) => setCode((c) => ({ ...c, [a.id]: e.target.value.replace(/\D/g, "") }))}
+            onKeyDown={(e) => { if (e.key === "Enter" && (code[a.id] ?? "").length === 6) login(a); }} />
+        )}
+        {!a.loggedIn && (
+          <button type="button" className="act act-edit" disabled={busy === a.id || (!a.totpAuto && (code[a.id] ?? "").length !== 6)} onClick={() => login(a)}><LogIn size={13} aria-hidden />{busy === a.id ? "Logging in" : "Log in"}</button>
+        )}
+        {a.id !== active && <button type="button" className="act act-conv" title="Show this account on every page" onClick={() => setAccount(a.id)}><Eye size={13} aria-hidden /><span className="lbl">Show</span></button>}
+        {!a.main && <button type="button" className="act act-conv" title="Edit account" onClick={() => edit(a)}><Pencil size={13} aria-hidden /><span className="lbl">Edit</span></button>}
+        {!a.main && <button type="button" className="act act-exit" title="Remove account" onClick={() => setDrop(a)}><Trash2 size={13} aria-hidden /></button>}
+      </>
+    ) },
+  ];
 
   return (
-    <div className="page mx-auto max-w-[1100px] px-6 pb-10">
-      <PageHeader title="Accounts" sub="Every Angel One account Executor can trade. Each one has its own login and its own proxy, and sends orders on its own, so one account failing never stops another."
-        right={<button className="btn-primary" onClick={() => { setErr(null); setForm({ ...BLANK }); }}>Add account</button>} />
-
-      {!list.data ? <Empty>Loading...</Empty> : (
-        <div className="space-y-3">
-          {rows.map((a) => (
-            <div key={a.id} className={`card flex flex-wrap items-center gap-x-6 gap-y-3 ${a.id === active ? "ring-1 ring-focus/60" : ""}`}>
-              <div className="min-w-[180px]">
-                <div className="flex items-center gap-2 text-[15px] text-bright">{a.label}{a.id === active && <Badge tone="up">showing</Badge>}{a.main && <span className="text-[11px] text-muted">from .env</span>}</div>
-                <div className="num text-xs text-muted">{a.client || "no client code yet"} · key {a.apiKey || "-"}</div>
-              </div>
-              <div className="flex items-center gap-4 text-xs text-muted">
-                <span className="flex items-center gap-1.5"><Dot on={a.loggedIn} title="Logged in" />{a.loggedIn ? `Logged in ${a.since ?? ""}` : "Not logged in"}</span>
-                <span className="flex items-center gap-1.5"><Dot on={a.wsConnected} title="Order updates" />Orders {a.wsConnected ? "live" : "off"}</span>
-                <span className="flex items-center gap-1.5" title={a.proxy.status?.problem || ""}>
-                  <Dot on={a.proxy.set && !!a.proxy.status?.checked && !a.proxy.status?.problem} title="Proxy" />
-                  {!a.proxy.set ? "No proxy: orders leave from this computer"
-                    : a.proxy.status?.problem ? <span className="text-down">Proxy problem: {a.proxy.status.problem}</span>
-                    : a.proxy.status?.checked ? `Proxy ${a.proxy.status.ip}` : "Checking the proxy"}
-                </span>
-              </div>
-              <div className="flex-1" />
-              {!a.loggedIn && (
-                <div className="flex items-center gap-2">
-                  {!a.totpAuto && <input className="input num !w-[110px]" placeholder="TOTP code" inputMode="numeric" maxLength={6} value={code[a.id] ?? ""} onChange={(e) => setCode((c) => ({ ...c, [a.id]: e.target.value }))} />}
-                  <button className="btn-primary !py-1.5 text-xs" disabled={loginBusy === a.id || (!a.totpAuto && (code[a.id] ?? "").length !== 6)} onClick={() => login(a)}>{loginBusy === a.id ? "Logging in..." : "Log in"}</button>
-                </div>
-              )}
-              <div className="flex items-center gap-2">
-                {a.id !== active && <button className="btn-ghost !py-1.5 text-xs" onClick={() => setAccount(a.id)}>Show this account</button>}
-                {!a.main && <button className="btn-ghost !py-1.5 text-xs" onClick={() => edit(a)}>Edit</button>}
-                {!a.main && <button className="btn-ghost !py-1.5 text-xs text-down" onClick={() => remove(a)}>Remove</button>}
-              </div>
-            </div>
-          ))}
-          {rows.length === 1 && <p className="text-[13px] text-muted">Add your other Angel One accounts here. Then pick several of them on the Trade page to send one order to all of them at once.</p>}
-        </div>
-      )}
-
-      {form && (
-        <div className="fixed inset-0 z-40 flex items-start justify-center overflow-y-auto bg-black/50 p-6" onMouseDown={(e) => { if (e.target === e.currentTarget) setForm(null); }}>
-          <div className="card w-full max-w-[560px] space-y-4">
-            <div className="text-[16px] text-bright">{form.editing ? "Edit account" : "Add an Angel One account"}</div>
-            <label className="block"><span className="label">Name you will recognise</span>
-              <input className="input" value={form.label} placeholder="for example Rahul" onChange={(e) => setForm({ ...form, label: e.target.value })} /></label>
-            <div className="grid gap-3 sm:grid-cols-2">
-              <label><span className="label">Client code</span><input className="input num" value={form.client} placeholder="A123456" onChange={(e) => setForm({ ...form, client: e.target.value })} /></label>
-              <label><span className="label">PIN</span><input className="input num" type="password" autoComplete="off" value={form.pin} placeholder={keep("PIN")} onChange={(e) => setForm({ ...form, pin: e.target.value })} /></label>
-              <label><span className="label">SmartAPI key</span><input className="input num" type="password" autoComplete="off" value={form.api_key} placeholder={keep("key")} onChange={(e) => setForm({ ...form, api_key: e.target.value })} /></label>
-              <label><span className="label">TOTP secret (optional)</span><input className="input num" type="password" autoComplete="off" value={form.totp_secret} placeholder={keep("secret") || "lets it log in by itself"} onChange={(e) => setForm({ ...form, totp_secret: e.target.value })} /></label>
-            </div>
-            <div className="border-t border-line pt-3">
-              <div className="sect mb-2">Proxy for this account's orders (optional)</div>
-              <p className="mb-3 text-xs text-muted">Angel One accepts orders only from the static IP registered on the API key. If that IP belongs to a proxy you bought, enter it here. With a proxy set, an order either goes through it or is not sent: there is no fallback.</p>
-              <div className="grid gap-3 sm:grid-cols-2">
-                <label className="sm:col-span-2"><span className="label">Proxy address</span><input className="input num" value={form.proxy.address} placeholder="https://proxy.example.com:443" onChange={(e) => setP({ address: e.target.value })} /></label>
-                <label><span className="label">Proxy user</span><input className="input" autoComplete="off" value={form.proxy.user} onChange={(e) => setP({ user: e.target.value })} /></label>
-                <label><span className="label">Proxy password</span><input className="input" type="password" autoComplete="off" value={form.proxy.pass} placeholder={form.editing ? "Blank keeps the saved one" : ""} onChange={(e) => setP({ pass: e.target.value })} /></label>
-                <label className="sm:col-span-2"><span className="label">Static IP registered with Angel One</span><input className="input num" value={form.proxy.ip} placeholder="so Executor can warn if the proxy uses another address" onChange={(e) => setP({ ip: e.target.value })} /></label>
-              </div>
-              <label className="mt-3 flex cursor-pointer items-center gap-2 text-[13px]">
-                <input type="checkbox" className="accent-[#3794ff]" checked={form.proxy.all} onChange={(e) => setP({ all: e.target.checked })} />
-                Send every call for this account through the proxy, not only orders
-              </label>
-            </div>
-            <ErrorBox error={err} />
-            <p className="text-xs text-muted">PINs and secrets are saved in accounts.json on this computer only. They are never shown again.</p>
-            <div className="flex justify-end gap-2">
-              <button className="btn-ghost" onClick={() => setForm(null)}>Cancel</button>
-              <button className="btn-primary" disabled={busy} onClick={save}>{busy ? "Saving..." : "Save"}</button>
-            </div>
+    <div className="page flex h-full flex-col p-1.5">
+      <section className="panel flex min-h-0 flex-1 flex-col overflow-hidden">
+        <header className="pane-strip">
+          <div className="pane-tabs" role="tablist">
+            {tabs.map((t) => (
+              <button type="button" role="tab" key={t.id} aria-selected={tab === t.id} className="pane-tab" onClick={() => setTab(t.id)}>
+                <t.icon size={14} aria-hidden />{t.label}<span className={`count ${t.id === "out" && t.n ? "warn" : tab === t.id ? "" : "quiet"}`}>{t.n}</span>
+              </button>
+            ))}
           </div>
+          <div className="flex-1" />
+          <label className="field w-[220px]">
+            <Search size={14} aria-hidden />
+            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search name or client code" aria-label="Search accounts" />
+          </label>
+          <button type="button" className="btn-primary btn-sm" onClick={() => setForm(BLANK)}><UserPlus size={13} aria-hidden />Add account</button>
+        </header>
+        <div className="tall-rows min-h-0 flex-1 overflow-y-auto">
+          {!list.data ? <Empty>Loading...</Empty> :
+            <DataGrid id="accounts" rows={rows} cols={cols} rowId={(a) => a.id} empty="No account matches." />}
         </div>
-      )}
+      </section>
+      {form && <AccountDialog start={form} onClose={() => setForm(null)} onSaved={refresh} />}
+      {drop && <ConfirmDialog title={`Remove ${drop.label}`} action="Remove account" onClose={() => setDrop(null)} onYes={() => remove(drop)}
+        body={"Its saved login details are deleted from this computer.\nOrders already placed stay at Angel One."} />}
     </div>
   );
 }

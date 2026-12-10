@@ -4,6 +4,38 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+### Changed
+- Positions and Orders can show several accounts together: an account list, grouping by account or instrument,
+  and every button acting on that row's own account. Exit all and Cancel all cover the ticked accounts: each is listed first, then its answer is shown.
+- Appearance panel: presets and a saved layout, many more colour, table, text and layout choices, Reset / Undo / Done.
+- Tables: show or hide columns; the actions column stays at the right edge. Top and bottom bars fit narrow windows.
+- Terminal skin: ruled grid, square corners, words in place of chips; no text under 11px, one toolbar button height,
+  styled checkboxes, buy / sell written in normal capitals.
+- Product tags have symbols; GTT page, empty screens, messages and close buttons match the rest.
+
+### Fixed
+- Clicking a field caption no longer lowers its value; stepping keeps typed decimals.
+- Stop loss and exit follow the position held, not the order clicked; "Add stop loss" only on orders that built it.
+- A cancelled order leaves only after the broker accepts. Sorted rows no longer jump with each price.
+- Search finds names as shown; select-all respects column filters; long names do not overlap; proxy warning stays red.
+
+- Redesigned Account and Accounts screens and login form; cancelled orders animate out and positions pulse while closing;
+  new logo, sliding page highlight.
+- All filters sit under one **Filter** button; Open / Closed / All positions and the order states are editor-style tabs, each
+  keeping its own filters. Title bar and side bar form one frame.
+- **Positions:** MIS and carry forward MTM, margin and open intraday count; filters for underlying, expiry, CE / PE,
+  long / short, profit / loss, product and traded today / brought forward; checkboxes that add up chosen legs.
+- **Alerts** sit on the top bar and jump to the row concerned. Pages are on a left navigation bar. Narrow windows leave
+  out less important columns; nothing is laid over a column.
+- **Tables:** every table can be resized by dragging a heading edge, sorted by clicking it and filtered from the funnel;
+  widths and sort order are remembered. VS Code style containers and colours, tooltips, count badges, tinted buy / sell rows, BUY / SELL badges, filled action buttons, orders grouped by hour, a compact order window, closed rows faded, P&L shown as MTM.
+- **Display menu:** choose the colour theme (Charcoal, Slate, Light), the font and the text size. All colours are in
+  `web/src/styles/tokens.css`.
+- **Clearer screens:** one top-to-bottom order ticket whose button says what it will do; row buttons always visible;
+  the Desk shows three full-width lists. Buy rows are tinted blue and sell rows orange.
+- **Entry boxes:** number boxes with minus / plus buttons and arrow keys for lots, prices, triggers and gaps.
+- A missing, partial or oversized stop loss is shown as a filled block in the positions table.
+
 ### Added
 - A warning on every page when any account still has a net position after 3:25 PM India time.
 

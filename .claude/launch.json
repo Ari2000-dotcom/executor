@@ -1,0 +1,7 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    { "name": "executor", "runtimeExecutable": "C:\\cargo-target\\angel-executor\\release\\angel-executor.exe", "runtimeArgs": [], "port": 8787 },
+    { "name": "web-demo", "runtimeExecutable": "npm", "runtimeArgs": ["--prefix", "web", "run", "dev", "--", "--port", "5199", "--strictPort"], "port": 5199 }
+  ]
+}

@@ -1,0 +1,57 @@
+html, body, #root { height: 100%; }
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: 13px;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  overflow: hidden;
+  user-select: none;
+}
+input, textarea, pre, table, .selectable { user-select: text; }
+h1, h2, h3 { font-weight: 600; }
+a { color: var(--buy); }
+::selection { background: var(--buy-soft); }
+input[type="checkbox"] { width: 14px; height: 14px; accent-color: var(--buy-edge); }
+* { scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
+:focus-visible { outline: 1px solid var(--focus); outline-offset: -1px; }
+
+/* figures all take the same width, so columns line up */
+@utility num { font-family: var(--font-num); font-variant-numeric: tabular-nums; }
+/* section names */
+@utility sect { font-size: 12px; font-weight: 600; color: var(--ink2); }
+@utility link { @apply text-buy hover:underline; }
+
+@keyframes fadein { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: none; } }
+/* no fill mode: a held transform would trap the full-screen pop-ups inside their page */
+.pop { animation: popin 0.16s cubic-bezier(0.2, 0.8, 0.3, 1); }
+.page { animation: pagein 0.24s cubic-bezier(0.2, 0.8, 0.3, 1); }
+.toast { animation: toastin 0.28s cubic-bezier(0.2, 0.8, 0.3, 1); }
+.crumb { animation: crumbin 0.24s ease-out; }
+@keyframes popin { from { opacity: 0; transform: translateY(-4px) scale(0.98); } }
+@keyframes pagein { from { opacity: 0; transform: translateY(8px); } }
+@keyframes toastin { from { opacity: 0; transform: translateX(36px); } }
+@keyframes crumbin { from { opacity: 0; transform: translateX(-8px); } }
+@media (prefers-reduced-motion: reduce) { .pop, .page, .toast, .crumb { animation: none; } }
+
+.tick-up { animation: tup 0.7s ease-out; }
+.tick-down { animation: tdown 0.7s ease-out; }
+@keyframes tup { from { color: var(--up); } }
+@keyframes tdown { from { color: var(--down); } }
+
+.no-scrollbar { scrollbar-width: none !important; }
+
+:root[data-size="small"] #root { zoom: 0.92; }
+:root[data-size="large"] #root { zoom: 1.12; }
+:root[data-size="xlarge"] #root { zoom: 1.25; }
+:root[data-weight="medium"] body { font-weight: 500; }
+/* on the coloured status bar everything takes the bar's own ink */
+:root[data-theme="graphite"] .statusbar * { color: var(--status-ink); }
+.statusbar .text-down, :root[data-theme="graphite"] .statusbar .text-down { border-radius: 3px; background: var(--fill-red); padding: 1px 7px; color: #fff; font-weight: 600; }
+
+/* bigger text needs the room: the top bar drops its extras so every tab stays in view */
+:root[data-size="xlarge"] header nav button { padding-inline: 6px; }
+
+/* on a narrower screen the feed words go, their ticks stay (the tooltip still names them) */
+@media (max-width: 999px) { header .feed-word { display: none; } }
