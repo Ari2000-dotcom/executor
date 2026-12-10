@@ -5,10 +5,12 @@
 // Executor: a local web app for placing, modifying and cancelling Angel One orders.
 // The Rust server talks to Angel One; the page in ui/index.html talks only to this server.
 
+mod accounts;
 mod angel;
 mod errors;
 mod feed;
 mod gtt;
+mod hub;
 mod oco;
 mod orderws;
 mod proxy;
@@ -34,17 +36,24 @@ use std::sync::{
     Arc, Mutex,
 };
 use std::time::{Duration, Instant};
-use tokio::sync::{broadcast, watch, RwLock};
+use tokio::sync::{broadcast, RwLock};
 use tower_http::services::{ServeDir, ServeFile};
 
+/// One Angel One account and everything that belongs to it: its client (with its own proxy and login), its live
+/// feeds and its duplicate-order guard. Executor runs one `App` per account; the instrument list is shared.
 struct App {
+    /// "main" for the account in .env, otherwise the account's id in accounts.json
+    id: String,
+    cfg: accounts::AccountCfg,
     angel: Arc<Angel>,
     ws_up: Arc<AtomicBool>,
     feed: Arc<feed::FeedState>,
     recent: Mutex<Vec<(Instant, String)>>,
-    scrips: RwLock<Arc<Vec<scrips::Instr>>>,
-    index: RwLock<Arc<scrips::Index>>,
-    scrip_note: RwLock<String>,
+    scrips: Arc<RwLock<Arc<Vec<scrips::Instr>>>>,
+    index: Arc<RwLock<Arc<scrips::Index>>>,
+    scrip_note: Arc<RwLock<String>>,
+    /// the feed, order-update and proxy-check tasks, stopped when the account is removed
+    tasks: Mutex<Vec<tokio::task::JoinHandle<()>>>,
 }
 
 type R = Result<Json<Value>, AppError>;
@@ -203,11 +212,12 @@ async fn session(State(a): State<Arc<App>>) -> R {
         "since": s.as_ref().map(|s| s.since.format("%d %b %H:%M").to_string()),
         "wsConnected": a.ws_up.load(Ordering::Relaxed),
         "feedConnected": a.feed.connected.load(Ordering::Relaxed),
+        "account": {"id": a.id, "label": a.cfg.label},
         "saved": {
-            "apiKey": env("ANGEL_API_KEY"),
-            "client": env("ANGEL_CLIENT_CODE"),
-            "pin": !env("ANGEL_PIN").is_empty(),
-            "totpAuto": !env("ANGEL_TOTP_SECRET").is_empty(),
+            "apiKey": a.cfg.api_key,
+            "client": a.cfg.client,
+            "pin": !a.cfg.pin.is_empty(),
+            "totpAuto": !a.cfg.totp_secret.is_empty(),
         },
         "publicIp": a.angel.public_ip.read().await.clone(),
         "proxy": match &a.angel.proxy {
@@ -233,18 +243,18 @@ struct LoginBody {
 }
 
 async fn login(State(a): State<Arc<App>>, Json(b): Json<LoginBody>) -> R {
-    let pick = |typed: &str, key: &str| {
+    let pick = |typed: &str, saved: &str| {
         if typed.trim().is_empty() {
-            env(key)
+            saved.to_string()
         } else {
             typed.trim().to_string()
         }
     };
-    let secret = env("ANGEL_TOTP_SECRET");
+    let secret = a.cfg.totp_secret.clone();
     let creds = Creds {
-        api_key: pick(&b.api_key, "ANGEL_API_KEY"),
-        client: pick(&b.client, "ANGEL_CLIENT_CODE").to_uppercase(),
-        pin: pick(&b.pin, "ANGEL_PIN"),
+        api_key: pick(&b.api_key, &a.cfg.api_key),
+        client: pick(&b.client, &a.cfg.client).to_uppercase(),
+        pin: pick(&b.pin, &a.cfg.pin),
         totp_secret: if secret.is_empty() {
             None
         } else {
@@ -1977,88 +1987,9 @@ fn root_dir() -> std::path::PathBuf {
     std::env::current_dir().unwrap_or_default()
 }
 
-#[tokio::main]
-async fn main() {
-    let root = root_dir();
-    let _ = std::env::set_current_dir(&root);
-    let _ = dotenvy::from_path(root.join(".env"));
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| "angel_executor=info".into()),
-        )
-        .init();
-
-    let (events, _) = broadcast::channel::<String>(256);
-    let (token_tx, token_rx) = watch::channel::<Option<String>>(None);
-    let angel = Arc::new(Angel::new(events, token_tx));
-    let ws_up = Arc::new(AtomicBool::new(false));
-    let app = Arc::new(App {
-        angel: angel.clone(),
-        ws_up: ws_up.clone(),
-        feed: Arc::new(feed::FeedState::default()),
-        recent: Mutex::new(vec![]),
-        scrips: RwLock::new(Arc::new(vec![])),
-        index: RwLock::new(Arc::new(scrips::Index::new())),
-        scrip_note: RwLock::new("Loading the instrument list".into()),
-    });
-
-    tokio::spawn(orderws::run(angel.clone(), token_rx.clone(), ws_up));
-    tokio::spawn(feed::run(angel.clone(), app.feed.clone(), token_rx));
-    {
-        let a = angel.clone();
-        tokio::spawn(async move { a.detect_public_ip().await });
-    }
-    if angel.proxy.is_some() {
-        // checked at start and once a minute, so a dead proxy is seen before an order needs it
-        let a = angel.clone();
-        tokio::spawn(async move {
-            loop {
-                a.check_proxy().await;
-                tokio::time::sleep(std::time::Duration::from_secs(60)).await;
-            }
-        });
-    }
-    {
-        let app = app.clone();
-        tokio::spawn(async move {
-            match scrips::load().await {
-                Ok(v) => {
-                    tracing::info!("instrument list ready: {} contracts", v.len());
-                    *app.scrip_note.write().await = String::new();
-                    *app.index.write().await = Arc::new(scrips::build_index(&v));
-                    *app.scrips.write().await = Arc::new(v);
-                }
-                Err(e) => {
-                    tracing::warn!("{e}");
-                    *app.scrip_note.write().await =
-                        format!("Instrument search is not available: {e}");
-                }
-            }
-        });
-    }
-    // Log in by itself when key, client code, PIN and TOTP secret are all saved in .env
-    if !env("ANGEL_API_KEY").is_empty()
-        && !env("ANGEL_CLIENT_CODE").is_empty()
-        && !env("ANGEL_PIN").is_empty()
-        && !env("ANGEL_TOTP_SECRET").is_empty()
-    {
-        let a = angel.clone();
-        tokio::spawn(async move {
-            let creds = Creds {
-                api_key: env("ANGEL_API_KEY"),
-                client: env("ANGEL_CLIENT_CODE").to_uppercase(),
-                pin: env("ANGEL_PIN"),
-                totp_secret: Some(env("ANGEL_TOTP_SECRET")),
-            };
-            match a.login(creds, None).await {
-                Ok(()) => a.emit("log", json!({"level":"ok","text":"Logged in automatically."})),
-                Err(e) => a.emit("log", json!({"level":"error","text": format!("Automatic login failed: {}. {}", e.title, e.message)})),
-            }
-        });
-    }
-
-    let router = Router::new()
+/// Every call of one account's desk. Served for the main account at /api/..., and for any account at /a/<id>/api/...
+fn api_router() -> Router<Arc<App>> {
+    Router::new()
         .route("/live", get(live))
         .route("/api/session", get(session))
         .route("/api/login", post(login))
@@ -2086,7 +2017,47 @@ async fn main() {
         .route("/api/gtt/modify", post(gtt_modify))
         .route("/api/gtt/cancel", post(gtt_cancel))
         .route("/api/convert", post(convert))
-        .with_state(app);
+}
+
+#[tokio::main]
+async fn main() {
+    let root = root_dir();
+    let _ = std::env::set_current_dir(&root);
+    let _ = dotenvy::from_path(root.join(".env"));
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| "angel_executor=info".into()),
+        )
+        .init();
+
+    let shared = hub::Shared::default();
+    let main_cfg = hub::main_cfg();
+    let main_app = hub::start_app("main".into(), main_cfg, &shared);
+    {
+        let shared = shared.clone();
+        tokio::spawn(async move {
+            match scrips::load().await {
+                Ok(v) => {
+                    tracing::info!("instrument list ready: {} contracts", v.len());
+                    *shared.scrip_note.write().await = String::new();
+                    *shared.index.write().await = Arc::new(scrips::build_index(&v));
+                    *shared.scrips.write().await = Arc::new(v);
+                }
+                Err(e) => {
+                    tracing::warn!("{e}");
+                    *shared.scrip_note.write().await =
+                        format!("Instrument search is not available: {e}");
+                }
+            }
+        });
+    }
+    // The other accounts saved in accounts.json start the same way as the main one.
+    let hub = hub::Hub::start(main_app.clone(), shared.clone(), root.join("accounts.json")).await;
+
+    let router = api_router()
+        .with_state(main_app)
+        .merge(hub::router().with_state(hub));
     let dist = std::path::PathBuf::from("web").join("dist");
     let router = if dist.join("index.html").exists() {
         router.fallback_service(

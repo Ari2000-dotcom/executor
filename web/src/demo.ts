@@ -84,6 +84,11 @@ setInterval(() => {
 export function demoCall(path: string, body?: unknown): Promise<unknown> {
   if (path.startsWith("/api/session")) return ok({ loggedIn: true, client: "DEMO", since: "", wsConnected: true, feedConnected: true, saved: { apiKey: "", client: "", pin: false, totpAuto: false }, publicIp: "203.0.113.7", localIp: "10.0.0.2", scrips: 122779, scripNote: "" });
   if (path.startsWith("/api/book")) return ok(book);
+  if (path.startsWith("/api/squareoff")) {
+    // /?demo shows open positions after 3:25 PM, /?demo&flat shows the all-zero state
+    const open = location.search.includes("flat") ? [] : positions.filter((p) => p.open).map((p) => ({ account: "main", label: "Main", exchange: p.exchange, symbol: p.symbol, product: p.product, net: p.net }));
+    return ok({ due: true, checked: 1, open, unchecked: [] });
+  }
   if (path.startsWith("/api/funds")) return ok({ cash: 184230.5, used: 96420.25, net: 280650.75, m2m: book.total, raw: {} });
   if (path.startsWith("/api/search")) {
     const q = decodeURIComponent(path.split("q=")[1] ?? "").toLowerCase();

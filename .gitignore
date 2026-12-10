@@ -19,3 +19,7 @@
 Thumbs.db
 .idea/
 .vscode/
+
+# saved Angel One accounts: PINs and TOTP secrets, never commit
+/accounts.json
+/accounts.json.tmp

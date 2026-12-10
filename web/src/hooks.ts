@@ -12,3 +12,13 @@ export function useFunds() {
   const { loggedIn } = useApp();
   return useQuery({ queryKey: ["funds"], queryFn: api.funds, enabled: loggedIn, refetchInterval: 6000, retry: false });
 }
+
+/** The 3:25 PM square off check over all accounts. It keeps running while the tab is in the background. */
+export function useSquareOff() {
+  return useQuery({ queryKey: ["squareoff"], queryFn: api.squareOff, refetchInterval: 10000, refetchIntervalInBackground: true, retry: false });
+}
+
+/** Every saved account with its login and proxy state. */
+export function useAccounts() {
+  return useQuery({ queryKey: ["accounts"], queryFn: api.accounts, refetchInterval: 5000, retry: false });
+}

@@ -6,8 +6,32 @@
 //   order:    exchange, _token, tradingsymbol, transactiontype, ordertype, producttype,
 //             quantity, filledshares, triggerprice, _open, _status, _lot, _max, _note
 
+use chrono::{DateTime, FixedOffset, Timelike, Utc};
 use serde_json::{json, Value};
 use std::collections::HashMap;
+
+/// 3:25 PM India time, in minutes after midnight. From then on every net position has to be zero.
+const SQUARE_OFF_FROM: u32 = 15 * 60 + 25;
+
+/// True from 3:25 PM India time until midnight. Worked out from UTC, so a computer set to another
+/// time zone (a VPS often is) still gets it right.
+pub fn square_off_due(now: DateTime<Utc>) -> bool {
+    let ist = FixedOffset::east_opt(5 * 3600 + 30 * 60).expect("a valid offset");
+    let t = now.with_timezone(&ist);
+    t.hour() * 60 + t.minute() >= SQUARE_OFF_FROM
+}
+
+/// The rows of Angel One's position book (as it sends them) whose net quantity is not zero.
+pub fn not_flat(positions: &[Value]) -> Vec<Value> {
+    positions
+        .iter()
+        .filter(|p| n(p, "netqty") != 0.0)
+        .map(|p| {
+            json!({"exchange": s(p, "exchange"), "symbol": s(p, "tradingsymbol"),
+                   "product": s(p, "producttype"), "net": n(p, "netqty")})
+        })
+        .collect()
+}
 
 fn s(v: &Value, k: &str) -> String {
     match v.get(k) {
@@ -243,6 +267,27 @@ mod tests {
     }
     fn titles(r: &Report) -> Vec<String> {
         r.issues.iter().map(|i| s(i, "title")).collect()
+    }
+
+    #[test]
+    fn square_off_starts_at_3_25_india_time() {
+        let at = |utc: &str| square_off_due(utc.parse().unwrap());
+        assert!(!at("2026-12-10T09:54:59Z")); // 15:24:59 in India
+        assert!(at("2026-12-10T09:55:00Z")); // 15:25
+        assert!(at("2026-12-10T18:29:00Z")); // 23:59
+        assert!(!at("2026-12-10T18:30:00Z")); // midnight, a new day
+    }
+    #[test]
+    fn only_rows_with_a_net_quantity_are_not_flat() {
+        let rows = [
+            json!({"exchange":"BFO","tradingsymbol":"CLOSED","producttype":"INTRADAY","netqty":"0"}),
+            json!({"exchange":"BFO","tradingsymbol":"SHORT","producttype":"INTRADAY","netqty":"-20"}),
+            json!({"exchange":"NFO","tradingsymbol":"LONG","producttype":"CARRYFORWARD","netqty":65}),
+        ];
+        let open = not_flat(&rows);
+        let names: Vec<String> = open.iter().map(|p| s(p, "symbol")).collect();
+        assert_eq!(names, vec!["SHORT", "LONG"]);
+        assert_eq!(n(&open[0], "net"), -20.0);
     }
 
     #[test]

@@ -109,32 +109,63 @@ pub fn why(e: &reqwest::Error) -> String {
     }
 }
 
-impl Proxy {
-    /// None when ANGEL_PROXY is not set.
-    pub fn from_env() -> Option<Self> {
-        let address = var("ANGEL_PROXY");
-        if address.is_empty() {
-            return None;
-        }
-        let or = |k: &str, d: &str| {
-            let v = var(k);
-            if v.is_empty() {
-                d.to_string()
-            } else {
-                v
-            }
-        };
-        Some(Self {
-            client: build(&address, &var("ANGEL_PROXY_USER"), &var("ANGEL_PROXY_PASS")),
-            base: or("ANGEL_PROXY_BASE", BASE)
-                .trim_end_matches('/')
-                .to_string(),
+/// Proxy settings of one account. Empty `address` means no proxy.
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
+pub struct ProxyCfg {
+    #[serde(default)]
+    pub address: String,
+    #[serde(default)]
+    pub user: String,
+    #[serde(default)]
+    pub pass: String,
+    /// the static IP registered with Angel One for this account's key
+    #[serde(default)]
+    pub ip: String,
+    #[serde(default)]
+    pub base: String,
+    #[serde(default)]
+    pub all: bool,
+}
+
+impl ProxyCfg {
+    /// The single-account settings from .env.
+    pub fn from_env() -> Self {
+        Self {
+            address: var("ANGEL_PROXY"),
+            user: var("ANGEL_PROXY_USER"),
+            pass: var("ANGEL_PROXY_PASS"),
+            ip: var("ANGEL_PROXY_IP"),
+            base: var("ANGEL_PROXY_BASE"),
             all: matches!(
                 var("ANGEL_PROXY_ALL").to_lowercase().as_str(),
                 "1" | "yes" | "true"
             ),
-            registered: var("ANGEL_PROXY_IP"),
-            check_url: or("ANGEL_PROXY_CHECK", IP_CHECK),
+        }
+    }
+}
+
+impl Proxy {
+    /// None when the settings name no proxy.
+    pub fn from_cfg(c: &ProxyCfg) -> Option<Self> {
+        let address = c.address.trim().to_string();
+        if address.is_empty() {
+            return None;
+        }
+        let or = |v: &str, d: &str| {
+            let v = v.trim();
+            if v.is_empty() {
+                d.to_string()
+            } else {
+                v.to_string()
+            }
+        };
+        let check = var("ANGEL_PROXY_CHECK");
+        Some(Self {
+            client: build(&address, c.user.trim(), c.pass.trim()),
+            base: or(&c.base, BASE).trim_end_matches('/').to_string(),
+            all: c.all,
+            registered: c.ip.trim().to_string(),
+            check_url: or(&check, IP_CHECK),
             seen: RwLock::new(Seen::default()),
         })
     }

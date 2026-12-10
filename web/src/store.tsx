@@ -1,7 +1,7 @@
 // Shared state: login session, live order feed, activity log and the messages shown on screen.
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { api, asError, type ApiError, type Book, type Order, type Session } from "./api";
+import { addr, api, asError, type ApiError, type Book, type Order, type Session } from "./api";
 import { pushTicks } from "./ticks";
 
 export type LogLine = { id: number; t: string; level: "info" | "ok" | "error" | "warn"; msg: string };
@@ -94,7 +94,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     let timer: number | undefined;
     let closed = false;
     const connect = () => {
-      ws = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/live");
+      ws = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + addr("/live"));
       ws.onmessage = (m) => {
         let v: any;
         try { v = JSON.parse(m.data); } catch { return; }

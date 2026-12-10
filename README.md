@@ -21,6 +21,9 @@ Angel One and a React page gives you the order ticket, order book, positions and
   P&L update live.
 - **Checker:** compares open stop losses with positions (missing, partial, bigger than the position, wrong side,
   trigger already past the price, product mismatch, orphaned, bad lot sizes) and says what is wrong in plain words.
+- **3:25 PM square off warning:** from 3:25 PM India time, any net position that is not zero, in any account, puts a red
+  warning on every page. An account that cannot be read is named, so it is never mistaken for flat. It only warns; it
+  does not exit anything.
 - **Safety:** every order is reviewed before it is sent; a duplicate-order guard; the order-call budget
   (9/s, 500/min, 1000/hr) is tracked; every error is shown as what happened, what to do, and Angel One's own words.
 
@@ -62,6 +65,20 @@ the dev URL to get fake data for checking screens; demo code is never part of a 
 | `ANGEL_PROXY`, `ANGEL_PROXY_USER`, `ANGEL_PROXY_PASS` | Optional HTTP or HTTPS proxy that gives order calls the registered static IP. No direct fallback |
 | `ANGEL_PROXY_IP` | The registered address, to warn when the proxy uses another one |
 | `ANGEL_PROXY_ALL`, `ANGEL_PROXY_BASE` | `1` sends every call through the proxy; Angel One address used through it (default `apiconnect-v2`) |
+
+## Several accounts
+
+Add every Angel One account on the **Accounts** page: name, client code, PIN, SmartAPI key, an optional TOTP secret (so it
+logs in by itself) and an optional **proxy of its own**. Angel One ties an API key to one registered static IP, so each
+account sends its orders through its own proxy, with no fallback to this computer.
+
+Each account is a separate desk with its own login, order feed, price feed, rate limits and duplicate-order guard, so one
+account failing or being rate limited never touches another. The account in `.env` stays as **Main**. The header switches
+the whole page to another account. On the **Trade** page, tick several accounts under **Send to** to send one order to all
+of them at the same moment (lots can differ per account); each answers on its own and the review box lists them first.
+
+Accounts are saved in `accounts.json` next to the program. It holds PINs and TOTP secrets, is in `.gitignore`, and must
+stay on this computer. See [docs/API.md](docs/API.md) for the calls.
 
 ## Why a VPS
 

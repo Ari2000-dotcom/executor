@@ -4,12 +4,25 @@ export type ApiError = { code: string; title: string; message: string; hint: str
 
 const SESSION_CODES = ["AG8001", "AG8002", "AG8003", "AB8050", "AB8051", "AB1010", "AB1011", "SESSION_OVER", "NOT_LOGGED_IN"];
 
-export async function call<T>(path: string, body?: unknown): Promise<T> {
+// ---- accounts: every account has its own desk at /a/<id>/..., the main one (from .env) is at /api/...
+const ACCOUNT_KEY = "ex-account";
+export const getAccount = (): string => localStorage.getItem(ACCOUNT_KEY) || "main";
+/** Switch the whole page to another account. The page reloads so nothing of the old account stays on screen. */
+export function setAccount(id: string) {
+  localStorage.setItem(ACCOUNT_KEY, id);
+  location.reload();
+}
+const GLOBAL = ["/api/accounts", "/api/multi", "/api/squareoff"];
+/** The address of a call for one account: /api/x for main, /a/<id>/api/x for the others. Account management is global. */
+export const addr = (path: string, account = getAccount()): string =>
+  account === "main" || GLOBAL.some((g) => path.startsWith(g)) ? path : `/a/${encodeURIComponent(account)}${path}`;
+
+export async function call<T>(path: string, body?: unknown, account?: string): Promise<T> {
   // Fake data for screen checks. Only the dev server (npm run dev) can reach this; the built page never does.
   if (import.meta.env.DEV && location.search.includes("demo")) return (await import("./demo")).demoCall(path, body) as Promise<T>;
   let r: Response;
   try {
-    r = await fetch(path, body === undefined ? undefined : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    r = await fetch(addr(path, account), body === undefined ? undefined : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   } catch {
     throw { code: "OFFLINE", title: "The Executor program is not running", message: "This page cannot reach the program on your computer.", hint: "Start Executor again, then reload this page.", broker: "" } satisfies ApiError;
   }
@@ -73,7 +86,33 @@ export type Holdings = {
   totalholding: { totalholdingvalue?: number; totalinvvalue?: number; totalprofitandloss?: number; totalpnlpercentage?: number };
 };
 
+export type AccountRow = {
+  id: string; label: string; client: string; apiKey: string; hasPin: boolean; totpAuto: boolean; main: boolean;
+  loggedIn: boolean; since: string | null; wsConnected: boolean;
+  proxy: { set: boolean; address: string; user: string; hasPass: boolean; ip: string; base: string; all: boolean; status: { ip: string; problem: string; checked: boolean } | null };
+};
+export type AccountForm = {
+  id?: string; label: string; client: string; api_key: string; pin: string; totp_secret: string;
+  proxy: { address: string; user: string; pass: string; ip: string; base: string; all: boolean };
+};
+export type MultiRow = { account: string; label: string; ok: boolean; data?: PlaceResult; error?: ApiError };
+export type MultiResult = { results: MultiRow[]; sent: number; failed: number };
+
+/** After 3:25 PM: what is still open in any account, and which accounts could not be read. */
+export type SquareOff = {
+  due: boolean; checked: number;
+  open: { account: string; label: string; exchange: string; symbol: string; product: string; net: number }[];
+  unchecked: { account: string; label: string; reason: string }[];
+};
+
 export const api = {
+  squareOff: () => call<SquareOff>("/api/squareoff"),
+  accounts:() => call<AccountRow[]>("/api/accounts"),
+  saveAccount: (b: AccountForm) => call<AccountRow>("/api/accounts", b),
+  removeAccount: (id: string) => call<{ removed: string }>(`/api/accounts/${encodeURIComponent(id)}/remove`, {}),
+  /** Log one account in, whichever account the page is showing. */
+  loginAccount: (id: string, totp: string) => call<{ loggedIn: boolean }>("/api/login", { totp }, id),
+  multiPlace: (b: { accounts: string[]; order: unknown; sl?: unknown; qty?: Record<string, number>; allow_duplicate?: boolean }) => call<MultiResult>("/api/multi/place", b),
   session: () => call<Session>("/api/session"),
   login: (b: { api_key: string; client: string; pin: string; totp: string }) => call<{ loggedIn: boolean }>("/api/login", b),
   logout: () => call("/api/logout", {}),

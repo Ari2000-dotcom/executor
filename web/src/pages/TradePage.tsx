@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { api, asError, inr, KIND, num, PRODUCT, productPairs, type ApiError, type Instr, type PlaceResult } from "../api";
+import { api, asError, getAccount, inr, KIND, num, PRODUCT, productPairs, type ApiError, type Instr, type PlaceResult } from "../api";
 import { useApp } from "../store";
+import { useAccounts } from "../hooks";
 import { useLtp } from "../ticks";
 import { loadSl, saveSl, slPlan } from "../slmath";
 import { ConfirmDialog } from "../components/Dialogs";
@@ -41,6 +42,11 @@ export default function TradePage({ onLogin }: { onLogin: () => void }) {
   const [slPrice, setSlPrice] = useState("");
   const [slGap, setSlGap] = useState(loadSl().gap);
   const box = useRef<HTMLDivElement>(null);
+  // ---- several accounts: one order, sent to each chosen account through its own login and proxy
+  const accts = useAccounts().data ?? [];
+  const active = getAccount();
+  const [picked, setPicked] = useState<string[]>(() => { try { return JSON.parse(localStorage.getItem("ex-picked") ?? "[]"); } catch { return []; } });
+  const [lotsBy, setLotsBy] = useState<Record<string, string>>({});
   const set = (p: Partial<Draft>) => { setD((x) => ({ ...x, ...p })); setFormErr(null); setMargin(""); };
 
   const dq = useDebounced(q.trim(), 160);
@@ -70,6 +76,18 @@ export default function TradePage({ onLogin }: { onLogin: () => void }) {
   const needsPrice = d.otype >= 1;
   const needsTrig = d.otype === 2;
   const buy = d.side === 0;
+  const known = picked.filter((id) => accts.some((a) => a.id === id));
+  const targets = known.length ? known : [active];
+  const multi = targets.length > 1 || targets[0] !== active;
+  const lotsFor = (id: string) => (lotsBy[id] ?? d.lots);
+  const unitsFor = (id: string) => (sel && num(lotsFor(id)) >= 1 && Number.isInteger(num(lotsFor(id))) ? num(lotsFor(id)) * sel.lot : 0);
+  const notReady = multi ? targets.filter((id) => !accts.find((a) => a.id === id)?.loggedIn) : [];
+  const togglePick = (id: string) => {
+    const base = known.length ? known : [active];
+    const next = base.includes(id) ? base.filter((x) => x !== id) : [...base, id];
+    const keepAtLeast = next.length ? next : [active];
+    setPicked(keepAtLeast); localStorage.setItem("ex-picked", JSON.stringify(keepAtLeast));
+  };
   const order = useMemo(() => !sel ? null : {
     exchange: sel.exchange, tradingsymbol: sel.symbol, symboltoken: sel.token,
     transactiontype: buy ? "BUY" : "SELL", ordertype: OTYPES[d.otype], producttype: pairs[Math.min(d.product, 1)][1],
@@ -102,7 +120,12 @@ export default function TradePage({ onLogin }: { onLogin: () => void }) {
     if (!lotsOk) return setFormErr({ code: "INPUT", title: "Check what you entered", message: "Enter the number of lots as a whole number, 1 or more.", hint: "", broker: "" });
     if (slOn && plan.error) return setFormErr({ code: "INPUT", title: "Check the stop loss", message: plan.error, hint: "", broker: "" });
     // The review box opens at once. The server's check runs while you read it; if it finds a mistake the box closes with the reason.
-    const full = slSpec ? { ...order, sl: slSpec } : order;
+    if (multi) {
+      if (notReady.length) return setFormErr({ code: "INPUT", title: "Some accounts are not logged in", message: `Log in ${notReady.map((id) => accts.find((a) => a.id === id)?.label ?? id).join(", ")} first (Accounts page), or untick ${notReady.length > 1 ? "them" : "it"}.`, hint: "", broker: "" });
+      const bad = targets.filter((id) => !unitsFor(id));
+      if (bad.length) return setFormErr({ code: "INPUT", title: "Check the lots", message: `Enter whole lots, 1 or more, for ${bad.map((id) => accts.find((a) => a.id === id)?.label ?? id).join(", ")}.`, hint: "", broker: "" });
+    }
+    const full = { ...(slSpec ? { ...order, sl: slSpec } : order), ...(multi ? { _accounts: targets } : {}) };
     setPending(full);
     api.check(order).catch((e) => { setPending(null); setFormErr(asError(e)); });
   };
@@ -111,6 +134,21 @@ export default function TradePage({ onLogin }: { onLogin: () => void }) {
     sending.current = true; setBusy(true);
     try {
       if (slOn) saveSl({ pct: slPct, gap: slGap });
+      if (Array.isArray(o._accounts)) {
+        const { _accounts, sl, ...rest } = o as Record<string, unknown> & { _accounts: string[] };
+        const qty = Object.fromEntries(_accounts.map((id) => [id, unitsFor(id)]));
+        const m = await api.multiPlace({ accounts: _accounts, order: rest, sl, qty });
+        const name = (id: string) => accts.find((a) => a.id === id)?.label ?? id;
+        const bad = m.results.filter((x) => !x.ok || x.data?.error);
+        const lines = m.results.filter((x) => x.ok && !x.data?.error).map((x) => `${x.label}: order ${x.data?.orders.map((y) => y.orderid).join(", ")}`);
+        if (m.sent) good(`Sent to ${m.sent} of ${m.results.length} accounts`, `${rest.transactiontype} ${rest.tradingsymbol}\n${lines.join("\n")}`);
+        for (const x of bad) {
+          const e = x.error ?? x.data?.error;
+          if (e) fail({ ...e, title: `${name(x.account)}: ${e.title}`, hint: e.hint });
+        }
+        refresh(); qc.invalidateQueries({ queryKey: ["book"] });
+        return;
+      }
       const r: PlaceResult = await api.place(o);
       const ids = r.orders.map((x) => x.orderid).join(", ");
       const what = `${o.transactiontype} ${o.quantity} ${o.tradingsymbol}`;
@@ -263,6 +301,32 @@ export default function TradePage({ onLogin }: { onLogin: () => void }) {
 
       {/* ---------- rail */}
       <aside className="space-y-5 lg:sticky lg:top-6 lg:self-start">
+        {accts.length > 1 && (
+          <section className="card space-y-2">
+            <div className="sect">Send to</div>
+            <div className="space-y-1.5">
+              {accts.map((a) => {
+                const on = targets.includes(a.id);
+                return (
+                  <div key={a.id} className="flex items-center gap-2 text-[13px]">
+                    <label className="flex flex-1 cursor-pointer items-center gap-2">
+                      <input type="checkbox" className="accent-[#3794ff]" checked={on} onChange={() => togglePick(a.id)} />
+                      <span className={on ? "text-bright" : "text-muted"}>{a.label}</span>
+                      <span className={`h-1.5 w-1.5 rounded-full ${a.loggedIn ? "bg-up" : "bg-down"}`} title={a.loggedIn ? "Logged in" : "Not logged in"} />
+                      {a.proxy.set && <span className="text-[10px] text-muted" title={a.proxy.status?.ip ? `Orders go out from ${a.proxy.status.ip}` : "Through a proxy"}>proxy</span>}
+                    </label>
+                    {on && multi && (
+                      <label className="flex items-center gap-1 text-xs text-muted">
+                        <input className="input num !h-[26px] !w-[52px] !px-1.5 text-center" inputMode="numeric" value={lotsFor(a.id)} onChange={(e) => setLotsBy((x) => ({ ...x, [a.id]: e.target.value }))} />lots
+                      </label>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+            <p className="text-xs text-muted">{multi ? `One order goes to ${targets.length} account${targets.length > 1 ? "s" : ""} at the same moment, each through its own login and proxy. One failing does not stop the others.` : "Tick more accounts to send the same order to all of them."}</p>
+          </section>
+        )}
         <section className="card space-y-4">
           <div className="sect">This order</div>
           <p className={`text-[14px] leading-snug ${sel ? "text-bright" : "text-muted"}`}>{sentence}</p>
@@ -278,9 +342,9 @@ export default function TradePage({ onLogin }: { onLogin: () => void }) {
           <ErrorBox error={formErr} />
           {!loggedIn && <div className="rounded-[6px] bg-warn px-3 py-2 text-[13px] text-warn-ink">You are not logged in. <button className="underline" onClick={onLogin}>Log in</button> to send orders.</div>}
           <p className="text-xs text-muted">You always get a review box before anything goes to the exchange.</p>
-          <button disabled={!loggedIn || !sel || busy || cool} onClick={submit}
+          <button disabled={(multi ? false : !loggedIn) || !sel || busy || cool} onClick={submit}
             className={`h-[42px] w-full rounded-[8px] text-[14px] text-white transition duration-150 active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-40 ${buy ? "bg-[#1f8a70] hover:bg-[#25a085]" : "bg-[#c0392b] hover:bg-[#d4473a]"}`}>
-            {busy ? "Sending..." : cool ? "Sent" : `Review ${buy ? "buy" : "sell"} order`}
+            {busy ? "Sending..." : cool ? "Sent" : `Review ${buy ? "buy" : "sell"} order${multi ? ` for ${targets.length} account${targets.length > 1 ? "s" : ""}` : ""}`}
           </button>
         </section>
         <section className="card">
@@ -295,13 +359,14 @@ export default function TradePage({ onLogin }: { onLogin: () => void }) {
       </aside>
 
       {pending && (
-        <ConfirmDialog title={`${pending.transactiontype === "BUY" ? "Buy" : "Sell"} ${pending.tradingsymbol}`} action={`Send ${pieces.length > 1 ? pieces.length + " orders " : ""}to exchange`}
+        <ConfirmDialog title={`${pending.transactiontype === "BUY" ? "Buy" : "Sell"} ${pending.tradingsymbol}`} action={Array.isArray(pending._accounts) ? `Send to ${(pending._accounts as string[]).length} accounts` : `Send ${pieces.length > 1 ? pieces.length + " orders " : ""}to exchange`}
           onClose={() => setPending(null)} onYes={() => send(pending)}
           body={<>
             <div className={`mb-3 text-[15px] ${pending.transactiontype === "BUY" ? "text-up" : "text-down"}`}>{String(pending.transactiontype)} {String(pending.quantity)} units</div>
             {KIND[String(pending.ordertype)]}{num(pending.price) > 0 ? ` at ${inr(num(pending.price))}` : ""}{num(pending.triggerprice) > 0 ? `, trigger ${inr(num(pending.triggerprice))}` : ""}
             {"\n"}{PRODUCT[String(pending.producttype)]}, {pending.duration === "DAY" ? "valid for the day" : "immediate or cancel"}
-            {pieces.length > 1 ? `\nSent as ${pieces.length} orders: ${pieces.join(" + ")} (exchange limit ${max} per order)` : ""}
+            {Array.isArray(pending._accounts) ? `\n\nTo ${(pending._accounts as string[]).length} accounts:\n` + (pending._accounts as string[]).map((id) => `${accts.find((a) => a.id === id)?.label ?? id}: ${unitsFor(id)} units (${lotsFor(id)} lots)`).join("\n") : ""}
+            {pieces.length > 1 && !Array.isArray(pending._accounts) ? `\nSent as ${pieces.length} orders: ${pieces.join(" + ")} (exchange limit ${max} per order)` : ""}
             {pending.sl ? `\nThen the moment it fills: stop loss limit, trigger ${inr(num((pending.sl as { trigger: string }).trigger))}, limit ${inr(num((pending.sl as { price: string }).price))}, for the filled quantity` : ""}
             {"\n\n"}<span className="text-muted">This goes straight to the exchange.</span>
           </>} />

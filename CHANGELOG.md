@@ -4,6 +4,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+### Added
+- A warning on every page when any account still has a net position after 3:25 PM India time.
+
 ### Fixed
 - OCO orders made in the Angel One app (`OCO_LIMIT`, no order number, blank status) now show under open orders and count
   as stop loss cover. Angel One's order book does not give their prices or a way to cancel them, so exit and cancel all

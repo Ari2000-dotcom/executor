@@ -1,18 +1,20 @@
 import { useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { api, asError, inr, sgn } from "./api";
+import { api, asError, getAccount, inr, setAccount, sgn } from "./api";
 import { useApp } from "./store";
-import { useBook, useFunds } from "./hooks";
+import { useAccounts, useBook, useFunds, useSquareOff } from "./hooks";
+import SquareOffAlert from "./components/SquareOffAlert";
 import TradePage from "./pages/TradePage";
 import DeskPage from "./pages/DeskPage";
 import OrdersPage from "./pages/OrdersPage";
 import PositionsPage from "./pages/PositionsPage";
 import AccountPage from "./pages/AccountPage";
+import AccountsPage from "./pages/AccountsPage";
 import GttPage from "./pages/GttPage";
 import Toasts from "./components/Toasts";
 import { LoginDialog } from "./components/Dialogs";
 
-type Page = "trade" | "desk" | "orders" | "positions" | "gtt" | "account";
+type Page = "trade" | "desk" | "orders" | "positions" | "gtt" | "account" | "accounts";
 const KEY = "ex-page";
 
 export default function App() {
@@ -24,6 +26,10 @@ export default function App() {
   const [feed, setFeed] = useState(false);
   const feedBox = useRef<HTMLDivElement>(null);
   const book = useBook(), funds = useFunds();
+  const accts = useAccounts().data ?? [];
+  const squareOff = useSquareOff();
+  const flat = !!squareOff.data?.due && !squareOff.isError && !squareOff.data.open.length && !squareOff.data.unchecked.length;
+  const active = getAccount();
 
   const go = (p: Page) => { setPage(p); setVisited((v) => (v.includes(p) ? v : [...v, p])); localStorage.setItem(KEY, p); };
   useEffect(() => {
@@ -45,6 +51,7 @@ export default function App() {
     { id: "positions", label: "Positions", badge: openPos ? String(openPos) : undefined },
     { id: "gtt", label: "GTT" },
     { id: "account", label: "Account" },
+    { id: "accounts", label: "Accounts", badge: accts.length > 1 ? String(accts.length) : undefined },
   ];
 
   const logout = async () => {
@@ -57,6 +64,14 @@ export default function App() {
         <div className="flex items-center gap-2 text-[15px] text-bright" style={{ fontWeight: 500, letterSpacing: "-0.01em" }}>
           <span className="inline-block h-2.5 w-2.5 rounded-[3px] bg-accent" />Executor
         </div>
+        {accts.length > 1 && (
+          <label className="flex items-center gap-2 text-xs text-muted" title="Everything on every page below is for this account">
+            Account
+            <select className="input !h-[30px] !w-auto !py-0 text-[13px] text-bright" value={accts.some((a) => a.id === active) ? active : "main"} onChange={(e) => setAccount(e.target.value)}>
+              {accts.map((a) => <option key={a.id} value={a.id}>{a.label}{a.loggedIn ? "" : " (not logged in)"}</option>)}
+            </select>
+          </label>
+        )}
         <nav className="flex h-full items-stretch gap-1">
           {links.map((l) => (
             <button key={l.id} onClick={() => go(l.id)}
@@ -118,6 +133,8 @@ export default function App() {
         )}
       </header>
 
+      <SquareOffAlert data={squareOff.data} failed={squareOff.isError} onShow={() => go("positions")} />
+
       <main className="min-h-0 flex-1 overflow-hidden">
         {visited.includes("trade") && <div className="h-full overflow-y-auto" hidden={page !== "trade"}><TradePage onLogin={() => setLogin(true)} /></div>}
         {visited.includes("desk") && <div className="h-full" hidden={page !== "desk"}><DeskPage /></div>}
@@ -125,10 +142,12 @@ export default function App() {
         {visited.includes("positions") && <div className="h-full" hidden={page !== "positions"}><PositionsPage /></div>}
         {visited.includes("gtt") && <div className="h-full" hidden={page !== "gtt"}><GttPage /></div>}
         {visited.includes("account") && <div className="h-full overflow-y-auto" hidden={page !== "account"}><AccountPage /></div>}
+        {visited.includes("accounts") && <div className="h-full overflow-y-auto" hidden={page !== "accounts"}><AccountsPage /></div>}
       </main>
       <footer className="flex h-6 shrink-0 items-center gap-4 border-t border-line bg-side px-4 text-[11px] text-muted">
         <span>{session?.publicIp ? `Public IP ${session.publicIp}` : `Local IP ${session?.localIp ?? ""}`}</span>
         <span>{session ? `${session.scrips.toLocaleString("en-IN")} contracts loaded` : ""}</span>
+        {flat && <span className="whitespace-nowrap text-up">All positions zero</span>}
         <span className="flex-1" />
         {!session?.proxy ? <span>Orders go straight to the exchange</span>
           : session.proxy.problem ? <span className="text-down" title={session.proxy.problem}>Order proxy problem: {session.proxy.problem}</span>

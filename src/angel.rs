@@ -144,7 +144,12 @@ fn price_str(p: f64) -> String {
 }
 
 impl Angel {
-    pub fn new(events: broadcast::Sender<String>, token_tx: watch::Sender<Option<String>>) -> Self {
+    /// One client per Angel One account: each has its own proxy, login, rate gates and event stream.
+    pub fn with_proxy(
+        events: broadcast::Sender<String>,
+        token_tx: watch::Sender<Option<String>>,
+        proxy: Option<Proxy>,
+    ) -> Self {
         let local_ip = std::env::var("ANGEL_LOCAL_IP")
             .ok()
             .filter(|x| !x.is_empty())
@@ -178,7 +183,7 @@ impl Angel {
                 .build()
                 .expect("http client"),
             base,
-            proxy: Proxy::from_env(),
+            proxy,
             local_ip,
             public_ip: RwLock::new(
                 std::env::var("ANGEL_PUBLIC_IP")
