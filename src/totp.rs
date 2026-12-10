@@ -1,6 +1,6 @@
 //! Standard 6 digit TOTP (RFC 6238, SHA1, 30 second step), the same as an authenticator app.
 
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use sha1::Sha1;
 
 pub fn code_now(secret: &str) -> Option<String> {
@@ -15,7 +15,11 @@ pub fn code_now(secret: &str) -> Option<String> {
         .ok()?
         .as_secs()
         / 30;
-    let mut mac = Hmac::<Sha1>::new_from_slice(&key).ok()?;
+    code_at(&key, step)
+}
+
+fn code_at(key: &[u8], step: u64) -> Option<String> {
+    let mut mac = Hmac::<Sha1>::new_from_slice(key).ok()?;
     mac.update(&step.to_be_bytes());
     let h = mac.finalize().into_bytes();
     let off = (h[19] & 0x0f) as usize;
@@ -33,6 +37,15 @@ mod tests {
     #[test]
     fn rejects_garbage_secret() {
         assert!(code_now("!!!").is_none());
+    }
+
+    /// Published test values from RFC 6238, cut to 6 digits.
+    #[test]
+    fn matches_rfc_6238() {
+        let key = b"12345678901234567890";
+        assert_eq!(code_at(key, 59 / 30).unwrap(), "287082");
+        assert_eq!(code_at(key, 1_111_111_109 / 30).unwrap(), "081804");
+        assert_eq!(code_at(key, 2_000_000_000 / 30).unwrap(), "279037");
     }
 
     #[test]
