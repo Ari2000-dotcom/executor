@@ -1958,13 +1958,15 @@ async fn pump(mut sock: WebSocket, a: Arc<App>) {
     let mut rx = a.angel.events.subscribe();
     let _ = sock
         .send(Message::Text(
-            json!({"type":"ws","connected": a.ws_up.load(Ordering::Relaxed)}).to_string(),
+            json!({"type":"ws","connected": a.ws_up.load(Ordering::Relaxed)})
+                .to_string()
+                .into(),
         ))
         .await;
     loop {
         tokio::select! {
             ev = rx.recv() => match ev {
-                Ok(t) => { if sock.send(Message::Text(t)).await.is_err() { break; } }
+                Ok(t) => { if sock.send(Message::Text(t.into())).await.is_err() { break; } }
                 Err(broadcast::error::RecvError::Lagged(_)) => continue,
                 Err(_) => break,
             },

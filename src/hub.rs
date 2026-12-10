@@ -189,12 +189,12 @@ impl Hub {
 pub fn router() -> Router<Arc<Hub>> {
     Router::new()
         .route("/api/accounts", get(list).post(upsert))
-        .route("/api/accounts/:id", delete(remove))
-        .route("/api/accounts/:id/remove", post(remove))
+        .route("/api/accounts/{id}", delete(remove))
+        .route("/api/accounts/{id}/remove", post(remove))
         .route("/api/multi/place", post(multi_place))
         .route("/api/multi/positions", get(multi_positions))
         .route("/api/squareoff", get(square_off))
-        .route("/a/:id/*rest", any(dispatch))
+        .route("/a/{id}/{*rest}", any(dispatch))
 }
 
 /// Passes a request for /a/<id>/<path> to that account's own desk as if it had asked for /<path>.
