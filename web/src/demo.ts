@@ -142,6 +142,13 @@ export function demoCall(path: string, body?: unknown, account = "main"): Promis
     closing.forEach((p) => { p.pnl = p.base + p.net * p.ltp; p.base = p.pnl; p.open = false; p.net = 0; p.sl_qty = 0; });
     done({ results: closing.map(() => ({ ok: true })) });
   }, 1200));
+  if (path.startsWith("/api/market_rule")) return ok(body ?? { on: true, bidask: true, adjust: "0.5%", times: 12, every_seconds: 3, force_last: true, max_chase: "0" });
+  if (path.startsWith("/api/screener")) {
+    return ok([["main", "Main account"], ["rahul", "Rahul"], ["priya", "Priya"], ["family", "Family HUF"]].map(([id, label]) => {
+      const d = desk(id);
+      return { account: id, label, loggedIn: true, age: 2, error: null, positions: structuredClone(d.positions.filter((p) => p.open)), issues: d.issues.map((i) => ({ ...i, confirmed: true })) };
+    }));
+  }
   if (path.startsWith("/api/squareoff")) {
     // /?demo shows open positions after 3:25 PM, /?demo&flat shows the all-zero state
     const open = location.search.includes("flat") ? [] : positions.filter((p) => p.open).map((p) => ({ account: "main", label: "Main", exchange: p.exchange, symbol: p.symbol, product: p.product, net: p.net }));
@@ -166,10 +173,38 @@ export function demoCall(path: string, body?: unknown, account = "main"): Promis
     }
     return ok(out.slice(0, 20));
   }
+  if (path.startsWith("/api/chain")) {
+    const q = new URLSearchParams(path.split("?")[1]);
+    const u = UND.find((x) => x.n === q.get("under"));
+    if (!u) return ok({ names: UND.map((x) => x.n), expiries: [], expiry: "", items: [] });
+    const expiry = EXP.includes(q.get("expiry") ?? "") ? q.get("expiry")! : EXP[0];
+    const items: Instr[] = [];
+    const ticks: [string, string, number][] = [];
+    for (let i = -15; i <= 15; i++) for (const o of ["CE", "PE"]) {
+      const k = u.base + i * u.step;
+      items.push({ token: k + o, symbol: sym(u, expiry, k, o), name: u.n, exchange: u.ex, expiry, strike: k, lot: u.lot, tick: 0.05, kind: "OPTIDX", freeze: u.max + u.lot, max_qty: u.max });
+      const spot = index[UND.indexOf(u)][2], intrinsic = Math.max(0, o === "CE" ? spot - k : k - spot);
+      if (!positions.some((p) => p.open && p.token === k + o)) ticks.push([u.ex, k + o, +(intrinsic + Math.max(1, 90 * Math.exp(-Math.abs(k - spot) / (u.step * 5)))).toFixed(2)]);
+    }
+    setTimeout(() => pushTicks(ticks), 50);
+    return ok({ names: UND.map((x) => x.n), expiries: EXP, expiry, items });
+  }
   if (path.startsWith("/api/feed/watch")) return ok({ watching: 1 });
   if (path.startsWith("/api/stoploss")) return ok({ orders: [{ orderid: "S1", qty: 65 }], error: null, unsent: 0 });
   if (path.startsWith("/api/ltp")) return ok({ ltp: (120 + rnd() * 3).toFixed(2) });
   if (path.startsWith("/api/order/check")) return ok({ valid: true });
+  if (path.startsWith("/api/multi/basket")) {
+    const b = body as { accounts: string[]; orders: unknown[] };
+    const sending = !path.startsWith("/api/multi/basket_check");
+    return ok({ results: b.accounts.map((id) => ({ account: id, label: id, ok: true, data: sending
+      ? { legs: b.orders.map((_, i) => ({ state: "sent", text: `Order ${id}-${i + 1}` })), sent: b.orders.length, ms: 900 }
+      : { required: 84210.4, available: 250000 } })) });
+  }
+  if (path.startsWith("/api/basket/check")) return ok({ required: 84210.4, available: 250000 });
+  if (path.startsWith("/api/basket/send")) {
+    const n = (body as { orders: unknown[] }).orders.length;
+    return ok({ legs: Array.from({ length: n }, (_, i) => ({ state: "sent", text: `Order B${i + 1}` })), sent: n, ms: 420 });
+  }
   if (path.startsWith("/api/margin")) return ok({ required: 84210.4 });
   if (path.startsWith("/api/order/place")) {
     const b = body as { quantity: number; sl?: unknown };

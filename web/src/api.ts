@@ -12,10 +12,26 @@ export function setAccount(id: string) {
   localStorage.setItem(ACCOUNT_KEY, id);
   location.reload();
 }
-const GLOBAL = ["/api/accounts", "/api/multi", "/api/squareoff"];
+const GLOBAL = ["/api/accounts", "/api/multi", "/api/squareoff", "/api/screener"];
 /** The address of a call for one account: /api/x for main, /a/<id>/api/x for the others. Account management is global. */
 export const addr = (path: string, account = getAccount()): string =>
   account === "main" || GLOBAL.some((g) => path.startsWith(g)) ? path : `/a/${encodeURIComponent(account)}${path}`;
+
+// ---- which broker the account on screen is with. It is remembered per account, so it is known as the page starts.
+const BROKER_KEY = `ex-broker-${getAccount()}`;
+export type BrokerId = "angel" | "kite" | "kotak";
+const stored = (localStorage.getItem(BROKER_KEY) ?? "angel") as BrokerId;
+export const isKite = stored === "kite";
+export const isKotak = stored === "kotak";
+export const brokerName = isKite ? "Zerodha" : isKotak ? "Kotak Neo" : "Angel One";
+/** Zerodha and Kotak accounts keep their own picked contracts, watchlist and alerts: each broker names contracts its way. */
+export const brokerSuffix = stored === "angel" ? "" : `-${stored}`;
+/** Called with what the server says; the page starts afresh if that is not what it was built for. */
+export function learnBroker(broker: BrokerId | undefined) {
+  if (!broker || broker === stored) return;
+  localStorage.setItem(BROKER_KEY, broker);
+  location.reload();
+}
 
 export async function call<T>(path: string, body?: unknown, account?: string): Promise<T> {
   // Fake data for screen checks. Only the dev server and `npm run demo` can reach this; the real build never does.
@@ -50,7 +66,8 @@ export const asError = (e: unknown): ApiError =>
 export type Instr = { token: string; symbol: string; name: string; exchange: string; expiry: string; strike: number; lot: number; tick: number; kind: string; freeze: number; max_qty: number };
 export type Session = {
   loggedIn: boolean; client: string | null; since: string | null; wsConnected: boolean; feedConnected: boolean;
-  saved: { apiKey: string; client: string; pin: boolean; totpAuto: boolean };
+  broker?: BrokerId;
+  saved: { apiKey: string; client: string; pin: boolean; totpAuto: boolean; apiSecret?: boolean; mobile?: string };
   publicIp: string; localIp: string; scrips: number; scripNote: string;
   proxy?: { ip: string; problem: string; checked: boolean; all: boolean } | null;
 };
@@ -66,6 +83,8 @@ export type Order = {
   _acct?: Acct;
 };
 export type Position = {
+  /** rupees per point for one unit: 1 except for Zerodha's commodities */
+  mult?: number;
   key: string; exchange: string; symbol: string; token: string; product: string; net: number; avg: number; ltp: number; pnl: number; open: boolean;
   buyqty: number; sellqty: number; cfqty?: number; sl_qty: number; oco_qty?: number; base: number; buyavg: number; sellavg: number;
   _under: string; _expiry?: string; _strike?: number; _opt: "CE" | "PE" | "FUT" | "EQ"; _lot?: number; _max?: number;
@@ -99,16 +118,29 @@ export type Holdings = {
 
 export type AccountRow = {
   id: string; label: string; client: string; apiKey: string; hasPin: boolean; totpAuto: boolean; main: boolean;
+  broker?: BrokerId; hasSecret?: boolean; mobile?: string;
   loggedIn: boolean; since: string | null; wsConnected: boolean;
   proxy: { set: boolean; address: string; user: string; hasPass: boolean; ip: string; base: string; all: boolean; status: { ip: string; problem: string; checked: boolean } | null };
 };
 export type AccountForm = {
   id?: string; label: string; client: string; api_key: string; pin: string; totp_secret: string;
+  broker?: BrokerId; api_secret?: string; mobile?: string;
   proxy: { address: string; user: string; pass: string; ip: string; base: string; all: boolean };
 };
 export type MultiRow = { account: string; label: string; ok: boolean; data?: PlaceResult; error?: ApiError };
-export type MultiResult = { results: MultiRow[]; sent: number; failed: number };
+/** One account's answer for a basket sent to several. */
+export type MultiBasketRow<T> = { account: string; label: string; ok: boolean; data?: T; error?: ApiError };
+export type BasketSent = { legs: { state: "sent" | "failed" | "unsure" | "held"; text: string }[]; sent: number; ms: number };
+export type BasketMargin = { required: number; available: number | null };
+export type MultiResult = { our_ms?: number; all_ms?: number; results: MultiRow[]; sent: number; failed: number };
 
+/** What the server's stop loss screener last saw on one account. `age` is in seconds; null means never checked. */
+export type Screened = {
+  account: string; label: string; loggedIn: boolean; age: number | null; error: ApiError | null;
+  positions: Position[]; issues: (Issue & { confirmed: boolean })[];
+};
+/** How an account's market orders are sent. */
+export type MarketRule = { on: boolean; bidask: boolean; adjust: string; times: number; every_seconds: number; force_last: boolean; max_chase: string };
 /** After 3:25 PM: what is still open in any account, and which accounts could not be read. */
 export type SquareOff = {
   due: boolean; checked: number;
@@ -118,23 +150,41 @@ export type SquareOff = {
 
 export const api = {
   squareOff: () => call<SquareOff>("/api/squareoff"),
+  screener: () => call<Screened[]>("/api/screener"),
+  marketRule: (account: string) => call<MarketRule>("/api/market_rule", undefined, account),
+  saveMarketRule: (rule: MarketRule, account: string) => call<MarketRule>("/api/market_rule", rule, account),
   accounts:() => call<AccountRow[]>("/api/accounts"),
   saveAccount: (b: AccountForm) => call<AccountRow>("/api/accounts", b),
   removeAccount: (id: string) => call<{ removed: string }>(`/api/accounts/${encodeURIComponent(id)}/remove`, {}),
   /** Log one account in, whichever account the page is showing. */
-  loginAccount: (id: string, totp: string) => call<{ loggedIn: boolean }>("/api/login", { totp }, id),
+  loginAccount: (id: string, totp: string) => call<{ loggedIn: boolean; loginUrl?: string }>("/api/login", { totp }, id),
+  /** Zerodha: finish a login by pasting the address it redirected to. */
+  kiteSession: (request_token: string) => call<{ loggedIn: boolean }>("/api/kite/session", { request_token }),
+  /** Kotak Neo: quotes, candles, expiries, option chain. */
+  kotak: <T = any>(path: string, query: [string, string][] = []) => call<T>("/api/kotak/data", { path, query }),
+  kotakHistory: (id: string) => call<any[]>(`/api/kotak/history?id=${encodeURIComponent(id)}`),
+  /** Zerodha: any other documented request. */
+  kite: <T = any>(method: string, path: string, o: { query?: [string, string][]; form?: [string, string][]; json?: unknown } = {}) =>
+    call<T>("/api/kite/call", { method, path, ...o }),
   multiPlace: (b: { accounts: string[]; order: unknown; sl?: unknown; qty?: Record<string, number>; allow_duplicate?: boolean }) => call<MultiResult>("/api/multi/place", b),
   session: () => call<Session>("/api/session"),
-  login: (b: { api_key: string; client: string; pin: string; totp: string }) => call<{ loggedIn: boolean }>("/api/login", b),
+  login: (b: { api_key: string; client: string; pin: string; totp: string; api_secret?: string; mobile?: string }) => call<{ loggedIn: boolean; loginUrl?: string }>("/api/login", b),
   logout: () => call("/api/logout", {}),
   funds: () => call<Funds>("/api/funds"),
   book: () => call<Book>("/api/book"),
   trades: () => call<Trade[]>("/api/trades"),
   holdings: () => call<Holdings>("/api/holdings"),
   search: (q: string) => call<Instr[]>("/api/search?q=" + encodeURIComponent(q)),
+  chain: (under: string, expiry: string) => call<{ names: string[]; expiries: string[]; expiry: string; items: Instr[] }>(`/api/chain?under=${encodeURIComponent(under)}&expiry=${encodeURIComponent(expiry)}`),
   ltp: (i: Instr) => call<{ ltp: string | number }>(`/api/ltp?exchange=${i.exchange}&symbol=${encodeURIComponent(i.symbol)}&token=${i.token}`),
   check: (o: unknown) => call("/api/order/check", o),
   margin: (o: unknown) => call<{ required: number }>("/api/margin", o),
+  /** The margin figures for a basket, asked ahead so that Send does not wait for them. Sends nothing. */
+  checkBasket: (orders: unknown[]) => call<{ required: number; available: number | null }>("/api/basket/check", { orders }),
+  checkBasketAll: (accounts: string[], orders: unknown[]) => call<{ results: MultiBasketRow<BasketMargin>[] }>("/api/multi/basket_check", { accounts, orders }),
+  sendBasketAll: (accounts: string[], orders: unknown[]) => call<{ results: MultiBasketRow<BasketSent>[] }>("/api/multi/basket", { accounts, orders }),
+  /** Refuses, with nothing sent, unless every order is valid and the margin covers them all together. */
+  sendBasket: (orders: unknown[]) => call<{ legs: { state: "sent" | "failed" | "unsure" | "held"; text: string }[]; sent: number; ms: number }>("/api/basket/send", { orders }),
   place: (o: unknown) => call<PlaceResult>("/api/order/place", o),
   modify: (o: unknown, account?: string) => call("/api/order/modify", o, account),
   cancel: (variety: string, orderid: string, account?: string) => call("/api/order/cancel", { variety, orderid }, account),

@@ -2,12 +2,12 @@
 // sell or buy colour, never green or red: money received is not yet profit.
 import { inr } from "../api";
 
-export default function PremiumFigure({ value, title }: { value: number; title?: string }) {
-  const received = value >= 0;
+export default function PremiumFigure(props: { value: number; title?: string }) {
+  const received = () => props.value >= 0;
   return (
-    <span className="prem money" title={title ?? (received ? "Premium received" : "Premium paid")}>
-      <span className="num prem-amount">{inr(Math.abs(value))}</span>
-      <span className={`prem-way ${received ? "in" : "out"}`}>{received ? "Cr" : "Dr"}</span>
+    <span class="prem money" title={props.title ?? (received() ? "Premium received" : "Premium paid")}>
+      <span class="num prem-amount">{inr(Math.abs(props.value))}</span>
+      <span class={`prem-way ${received() ? "in" : "out"}`}>{received() ? "Cr" : "Dr"}</span>
     </span>
   );
 }

@@ -30,9 +30,9 @@
 .pu-foot { display: flex; align-items: center; gap: 10px; border-top: 1px solid var(--line); background: var(--raised); padding: 4px 10px; font-size: 11px; color: var(--muted); }
 .pu-foot button { flex: none; padding: 1px 0; font-weight: 600; color: var(--buy); }
 .pu-foot button:hover { text-decoration: underline; }
-/* how long a message that leaves by itself has left; sonner stops its clock under the mouse, so the bar stops too */
+/* how long a message that leaves by itself has left; the clock stops under the mouse, so the bar stops too */
 .pu-timer { position: absolute; inset: auto 0 0 0; height: 2px; transform-origin: left; background: var(--lv); animation: pu-run linear forwards; }
-[data-sonner-toaster]:hover .pu-timer { animation-play-state: paused; }
+.toaster:hover .pu-timer { animation-play-state: paused; }
 @keyframes pu-run { to { transform: scaleX(0); } }
 @media (prefers-reduced-motion: reduce) { .pu-timer { display: none; } }
 
@@ -83,7 +83,10 @@
 @media (prefers-reduced-motion: reduce) { .note-panel { animation: none; } }
 
 /* with the Appearance panel open, pop-ups move to its left */
-:root[data-side="appearance"] [data-sonner-toaster] { right: 384px !important; }
+:root[data-side="appearance"] .toaster { right: 384px; }
 
-/* a pop-up waiting behind the front one is cut to its height, so no taller one sticks out over the warning card */
-[data-sonner-toast][data-expanded="false"][data-front="false"] .pu { height: var(--front-toast-height); overflow: hidden; }
+/* the pop-ups themselves: newest nearest the corner, above any warning card */
+.toaster { position: fixed; right: 12px; bottom: calc(36px + var(--sq-h, 0px)); z-index: 60; display: flex; width: 380px; max-width: calc(100vw - 24px); flex-direction: column; gap: 10px; }
+.toast-item { animation: toastin 0.16s cubic-bezier(0.2, 0.8, 0.3, 1); }
+@keyframes toastin { from { opacity: 0; transform: translateY(14px); } }
+@media (prefers-reduced-motion: reduce) { .toast-item { animation: none; } }

@@ -10,9 +10,9 @@ export const INDICES = [
 want("indices", INDICES.map((i) => ({ exchange: i.exchange, token: i.token })));
 
 /** the level of the index an option is written on, when there is one */
-export function useSpot(under: string): number | undefined {
-  const i = INDICES.find((x) => x.name === under);
-  return useLtp(i?.exchange, i?.token);
+export function useSpot(under: () => string) {
+  const i = () => INDICES.find((x) => x.name === under());
+  return useLtp(() => i()?.exchange, () => i()?.token);
 }
 
 /** "42 points in the money", for a call or put at this strike */

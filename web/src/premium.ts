@@ -6,7 +6,8 @@ export type Option = { kind: "CE" | "PE"; strike: number };
 export function optionOf(symbol: string, strike?: number): Option | null {
   const c = contractOf(symbol);
   const kind = c?.kind ?? (/(CE|PE)$/.exec(symbol)?.[1] as "CE" | "PE" | undefined);
-  const at = Number(c?.strike || strike || 0);
+  // the instrument list's strike first: a code alone can be read two ways across brokers
+  const at = Number(strike || c?.strike || 0);
   return (kind === "CE" || kind === "PE") && at > 0 ? { kind, strike: at } : null;
 }
 

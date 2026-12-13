@@ -1,44 +1,53 @@
-// Live prices from the server's market data feed. Held outside React state so a tick only re-renders what shows it.
-import { startTransition, useEffect, useState, useSyncExternalStore } from "react";
+// Live prices from the server's market data feed. Each contract has a signal of its own, so a tick redraws only
+// the figure that shows it.
+import { createEffect, createMemo, createSignal, type Accessor, type Setter } from "solid-js";
 import { useShown } from "./screen";
 
 const prices = new Map<string, number>();
+const signals = new Map<string, [Accessor<number | undefined>, Setter<number | undefined>]>();
 let version = 0;
 const subs = new Set<() => void>();
-const subscribe = (f: () => void) => { subs.add(f); return () => { subs.delete(f); }; };
 /** for what must react to prices without being on the screen, such as price alerts */
-export const subscribeTicks = subscribe;
+export const subscribeTicks = (f: () => void) => { subs.add(f); return () => { subs.delete(f); }; };
 
 export const tickKey = (ex: string, token: string) => `${ex}|${token}`;
+
+function signalFor(key: string) {
+  let s = signals.get(key);
+  if (!s) signals.set(key, (s = createSignal<number | undefined>(prices.get(key))));
+  return s;
+}
 
 export function pushTicks(batch: [string, string, number][]) {
   let changed = false;
   for (const [e, t, p] of batch) {
-    if (prices.get(tickKey(e, t)) !== p) { prices.set(tickKey(e, t), p); changed = true; }
+    const key = tickKey(e, t);
+    if (prices.get(key) !== p) { prices.set(key, p); signals.get(key)?.[1](p); changed = true; }
   }
   if (changed) { version++; subs.forEach((f) => f()); }
 }
 
 // Totals are worked out from every price and redraw whole panels, so they follow at most four times a second.
-const slow = new Set<() => void>();
+const [slow, setSlow] = createSignal(0);
 let waiting: ReturnType<typeof setTimeout> | undefined;
-let slowVersion = 0;
-subs.add(() => {
-  waiting ??= setTimeout(() => { waiting = undefined; slowVersion = version; slow.forEach((f) => f()); }, 250);
-});
-const subscribeSlow = (f: () => void) => { slow.add(f); return () => { slow.delete(f); }; };
-// As a transition, so a click never waits for a panel that is busy redrawing its totals.
-export function useTickVersion() {
+subs.add(() => { waiting ??= setTimeout(() => { waiting = undefined; setSlow(version); }, 250); });
+
+/** Read this inside whatever adds up prices. It stands still while its screen is not showing. */
+export function useTickVersion(): Accessor<number> {
   const shown = useShown();
-  const [v, setV] = useState(slowVersion);
-  useEffect(() => {
-    if (!shown) return;
-    setV(slowVersion);
-    return subscribeSlow(() => startTransition(() => setV(slowVersion)));
-  }, [shown]);
-  return v;
+  return createMemo<number>((before) => (shown() ? slow() : before), 0);
 }
-export function useLtp(ex?: string, token?: string): number | undefined {
-  return useSyncExternalStore(subscribe, () => (ex && token ? prices.get(tickKey(ex, token)) : undefined));
+
+export function useLtp(ex: () => string | undefined, token: () => string | undefined): Accessor<number | undefined> {
+  const shown = useShown();
+  const [price, setPrice] = createSignal<number | undefined>(undefined);
+  createEffect(() => {
+    const e = ex(), t = token();
+    if (!shown()) return;
+    if (!e || !t) return void setPrice(undefined);
+    const read = signalFor(tickKey(e, t))[0];
+    createEffect(() => setPrice(read()));
+  });
+  return price;
 }
 export const getLtp = (ex: string, token: string) => prices.get(tickKey(ex, token));

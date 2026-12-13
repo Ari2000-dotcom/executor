@@ -1,4 +1,8 @@
-import { CircleCheck, Info, OctagonAlert, TriangleAlert } from "lucide-react";
+import CircleCheck from "lucide-solid/icons/circle-check";
+import Info from "lucide-solid/icons/info";
+import OctagonAlert from "lucide-solid/icons/octagon-alert";
+import TriangleAlert from "lucide-solid/icons/triangle-alert";
+import { Dynamic } from "solid-js/web";
 import type { Level } from "../notify";
 
 const LOOK = {
@@ -8,7 +12,6 @@ const LOOK = {
   info: [Info, "text-buy"],
 } as const;
 
-export default function LevelIcon({ level, size = 15 }: { level: Level; size?: number }) {
-  const [Icon, tone] = LOOK[level];
-  return <Icon size={size} aria-hidden className={`shrink-0 ${tone}`} />;
+export default function LevelIcon(props: { level: Level; size?: number }) {
+  return <Dynamic component={LOOK[props.level][0]} size={props.size ?? 15} class={`shrink-0 ${LOOK[props.level][1]}`} />;
 }

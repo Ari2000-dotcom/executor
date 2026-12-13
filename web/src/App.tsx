@@ -1,8 +1,24 @@
-import { memo, startTransition, useCallback, useEffect, useState } from "react";
-import { useQueryClient } from "@tanstack/react-query";
-import { ArrowUpDown, Briefcase, LayoutDashboard, ListOrdered, LogIn, LogOut, Banknote, CircleCheck, CircleMinus, RefreshCw, Target, Users, Wallet, type LucideIcon } from "lucide-react";
-import { api, asError, getAccount, inr, type Issue } from "./api";
+import { createMemo, createSignal, For, onCleanup, Show } from "solid-js";
+import { Dynamic } from "solid-js/web";
+import ArrowUpDown from "lucide-solid/icons/arrow-up-down";
+import Banknote from "lucide-solid/icons/banknote";
+import Briefcase from "lucide-solid/icons/briefcase";
+import CircleCheck from "lucide-solid/icons/circle-check";
+import CircleMinus from "lucide-solid/icons/circle-minus";
+import LayoutDashboard from "lucide-solid/icons/layout-dashboard";
+import ListOrdered from "lucide-solid/icons/list-ordered";
+import LogIn from "lucide-solid/icons/log-in";
+import LogOut from "lucide-solid/icons/log-out";
+import RefreshCw from "lucide-solid/icons/refresh-cw";
+import Target from "lucide-solid/icons/target";
+import Users from "lucide-solid/icons/users";
+import Wallet from "lucide-solid/icons/wallet";
+import Zap from "lucide-solid/icons/zap";
+import Table2 from "lucide-solid/icons/table-2";
+import type { LucideIcon } from "lucide-solid";
+import { api, asError, brokerName, getAccount, inr, isKite, isKotak, type Issue } from "./api";
 import { useApp } from "./store";
+import { queryClient as qc } from "./query";
 import { useAccounts, useBook, useFunds, useSquareOff } from "./hooks";
 import { Screen } from "./screen";
 import SquareOffAlert from "./components/SquareOffAlert";
@@ -13,6 +29,14 @@ import PositionsPage from "./pages/PositionsPage";
 import AccountPage from "./pages/AccountPage";
 import AccountsPage from "./pages/AccountsPage";
 import GttPage from "./pages/GttPage";
+import KitePage from "./pages/KitePage";
+import KotakPage from "./pages/KotakPage";
+import ChainPage from "./pages/ChainPage";
+import ScreenerPage from "./pages/ScreenerPage";
+import OrderWindows from "./components/OrderWindows";
+import ShieldCheck from "lucide-solid/icons/shield-check";
+import { useScreener } from "./hooks";
+import { screenRows } from "./screener";
 import Toasts from "./components/Toasts";
 import NotificationCenter from "./components/NotificationCenter";
 import PrivacySwitch from "./components/PrivacySwitch";
@@ -28,67 +52,63 @@ import Alerts from "./components/Alerts";
 import Logo from "./components/Logo";
 import DayPanel from "./components/DayPanel";
 
-// A switch of screen must not redraw the others, so each is redrawn only for what it listens to itself.
-const Trade = memo(TradePage), Desk = memo(DeskPage), Orders = memo(OrdersPage), Positions = memo(PositionsPage),
-  Gtt = memo(GttPage), Account = memo(AccountPage), Accounts = memo(AccountsPage);
-
-type Page = "trade" | "desk" | "orders" | "positions" | "gtt" | "account" | "accounts";
+// the Zerodha page is there only for a Zerodha account
+type Page = "trade" | "desk" | "orders" | "positions" | "gtt" | "account" | "accounts" | "kite" | "kotak" | "chain" | "screener";
+// each broker has its own extras page; Kotak Neo's API has no GTT, so that page is left out there
+const PAGES: Page[] = (["chain", "trade", "desk", "orders", "positions", "gtt", "account", "accounts", ...(isKite ? ["kite"] : []), ...(isKotak ? ["kotak"] : []), "screener"] as Page[])
+  .filter((p) => !(isKotak && p === "gtt"));
 const KEY = "ex-page";
 
 /** A live connection as a word with a tick, or a warning while it is not. */
-function Feed({ on, ok, label, tip }: { on: boolean; ok: boolean; label: string; tip: string }) {
-  const Icon = !on ? CircleMinus : ok ? CircleCheck : RefreshCw;
+function Feed(props: { on: boolean; ok: boolean; label: string; tip: string }) {
+  const icon = () => (!props.on ? CircleMinus : props.ok ? CircleCheck : RefreshCw);
   return (
-    <span className="state" title={`${tip}: ${!on ? "off, log in first" : ok ? "connected" : "reconnecting"}`}>
-      <Icon size={14} aria-hidden className={!on ? "text-faint" : ok ? "text-up" : "animate-spin text-warn-ink"} />
-      <span className={`feed-word ${on && !ok ? "text-warn-ink" : "text-text"}`}>{label}</span>
+    <span class="state" title={`${props.tip}: ${!props.on ? "off, log in first" : props.ok ? "connected" : "reconnecting"}`}>
+      <Dynamic component={icon()} size={14} class={!props.on ? "text-faint" : props.ok ? "text-up" : "animate-spin text-warn-ink"} />
+      <span class={`feed-word ${props.on && !props.ok ? "text-warn-ink" : "text-text"}`}>{props.label}</span>
     </span>
   );
 }
 
 export default function App() {
-  const { loggedIn, session, live, feedLive, fail, refresh } = useApp();
-  const qc = useQueryClient();
-  const [page, setPage] = useState<Page>(() => {
-    const saved = localStorage.getItem(KEY) as Page;
-    return ["trade", "desk", "orders", "positions", "gtt", "account", "accounts"].includes(saved) ? saved : "trade";
-  });
-  const [visited, setVisited] = useState<Page[]>([page]);
-  const [login, setLogin] = useState(false);
-  const askLogin = useCallback(() => setLogin(true), []);
+  const app = useApp();
+  const saved = localStorage.getItem(KEY) as Page;
+  const first: Page = PAGES.includes(saved) ? saved : "chain";
+  const [page, setPage] = createSignal<Page>(first);
+  const [visited, setVisited] = createSignal<Page[]>([first]);
+  const [login, setLogin] = createSignal(false);
   // The four trading screens are built quietly after start, so even the first visit is immediate.
-  useEffect(() => {
-    const t = window.setTimeout(() => startTransition(() => setVisited((v) => [...new Set<Page>([...v, "trade", "desk", "orders", "positions"])])), 600);
-    return () => clearTimeout(t);
-  }, []);
+  const warm = window.setTimeout(() => setVisited((v) => [...new Set<Page>([...v, "chain", "trade", "desk", "orders", "positions"])]), 600);
+  onCleanup(() => clearTimeout(warm));
   const book = useBook(), funds = useFunds();
-  const accts = useAccounts().data ?? [];
+  const accountsQ = useAccounts();
+  const accts = () => accountsQ.data ?? [];
   const squareOff = useSquareOff();
-  const flat = !!squareOff.data?.due && !squareOff.isError && !squareOff.data.open.length && !squareOff.data.unchecked.length;
+  const screen = useScreener();
+  const unsafe = createMemo(() => screenRows(screen.data ?? []).filter((r) => r.rank < 2).length);
+  const flat = () => !!squareOff.data?.due && !squareOff.isError && !squareOff.data.open.length && !squareOff.data.unchecked.length;
   const active = getAccount();
 
-  const go = (p: Page) => { setPage(p); setVisited((v) => (v.includes(p) ? v : [...v, p])); localStorage.setItem(KEY, p); };
-  useRiskLog(book.data?.issues, squareOff.data);
+  const go = (p: Page) => { setVisited((v) => (v.includes(p) ? v : [...v, p])); setPage(p); localStorage.setItem(KEY, p); };
+  useRiskLog(() => book.data?.issues, () => squareOff.data, () => screen.data);
 
   // 1 to 7 change screen and / finds an instrument. Never while typing, nor with a dialog or side panel open.
-  useEffect(() => {
-    const key = (e: KeyboardEvent) => {
-      if (e.ctrlKey || e.altKey || e.metaKey || e.repeat) return;
-      const t = e.target as HTMLElement;
-      if (t.closest("input, textarea, select, [contenteditable]") || [...document.querySelectorAll('[role="dialog"]')].some((d) => !d.closest(".screen.off"))) return;
-      const to = (["trade", "desk", "orders", "positions", "gtt", "account", "accounts"] as const)[Number(e.key) - 1];
-      if (to) { e.preventDefault(); go(to); }
-      else if (e.key === "/") {
-        e.preventDefault(); go("trade");
-        window.setTimeout(() => document.querySelector<HTMLInputElement>('input[aria-label="Search instrument"]')?.focus(), 30);
-      }
-    };
-    window.addEventListener("keydown", key);
-    return () => window.removeEventListener("keydown", key);
-  }, []);
+  const key = (e: KeyboardEvent) => {
+    if (e.ctrlKey || e.altKey || e.metaKey || e.repeat) return;
+    const t = e.target as HTMLElement;
+    if (t.closest("input, textarea, select, [contenteditable]") || [...document.querySelectorAll('[role="dialog"]')].some((d) => !d.closest(".screen.off"))) return;
+    const to = PAGES[Number(e.key) - 1];
+    if (to) { e.preventDefault(); go(to); }
+    else if (e.key === "/") {
+      e.preventDefault(); go("trade");
+      window.setTimeout(() => document.querySelector<HTMLInputElement>('input[aria-label="Search instrument"]')?.focus(), 30);
+    }
+  };
+  window.addEventListener("keydown", key);
+  onCleanup(() => window.removeEventListener("keydown", key));
 
-  const openOrders = (book.data?.orders ?? []).filter((o) => o._open).length;
-  const openPos = (book.data?.positions ?? []).filter((p) => p.open).length;
+  const openOrders = createMemo(() => (book.data?.orders ?? []).filter((o) => o._open).length);
+  const openPos = createMemo(() => (book.data?.positions ?? []).filter((p) => p.open).length);
 
   // an alert takes you to what it is about: the position's row, or the order book
   const showIssue = (i: Issue) => {
@@ -98,98 +118,106 @@ export default function App() {
     window.setTimeout(() => window.dispatchEvent(new CustomEvent("ex-focus", { detail: p.key })), 60);
   };
 
-  const links: { id: Page; label: string; icon: LucideIcon; tip: string; badge?: string; }[] = [
-    { id: "trade", icon: ArrowUpDown, tip: "Place a new order", label: "Trade" },
-    { id: "desk", icon: LayoutDashboard, tip: "Positions and orders on one screen", label: "Desk" },
-    { id: "orders", icon: ListOrdered, tip: "Today's orders, by the hour", label: "Orders", badge: openOrders ? String(openOrders) : undefined },
-    { id: "positions", icon: Briefcase, tip: "Open and closed positions", label: "Positions", badge: openPos ? String(openPos) : undefined },
-    { id: "gtt", icon: Target, tip: "Rules that wait at Angel One", label: "GTT" },
-    { id: "account", icon: Wallet, tip: "Funds, trades and holdings", label: "Account" },
-    { id: "accounts", icon: Users, tip: "Your Angel One accounts", label: "Accounts", badge: accts.length > 1 ? String(accts.length) : undefined },
-  ];
+  const links: { id: Page; label: string; icon: LucideIcon; tip: string; badge: () => string | undefined }[] = ([
+    { id: "chain", icon: Table2, tip: "Option chain with your positions on it", label: "Executor", badge: () => undefined },
+    { id: "trade", icon: ArrowUpDown, tip: "Place a new order", label: "Trade", badge: () => undefined },
+    { id: "desk", icon: LayoutDashboard, tip: "Positions and orders on one screen", label: "Desk", badge: () => undefined },
+    { id: "orders", icon: ListOrdered, tip: "Today's orders, by the hour", label: "Orders", badge: () => (openOrders() ? String(openOrders()) : undefined) },
+    { id: "positions", icon: Briefcase, tip: "Open and closed positions", label: "Positions", badge: () => (openPos() ? String(openPos()) : undefined) },
+    { id: "gtt", icon: Target, tip: `Rules that wait at ${brokerName}`, label: "GTT", badge: () => undefined },
+    { id: "account", icon: Wallet, tip: "Funds, trades and holdings", label: "Account", badge: () => undefined },
+    { id: "accounts", icon: Users, tip: "Your broker accounts", label: "Accounts", badge: () => (accts().length > 1 ? String(accts().length) : undefined) },
+    ...(isKite ? [{ id: "kite" as const, icon: Zap, tip: "Zerodha extras: order types, alerts, quotes, history, margins, funds", label: "Kite", badge: () => undefined }] : []),
+    ...(isKotak ? [{ id: "kotak" as const, icon: Zap, tip: "Kotak Neo extras: quotes, history, option chain, order trail", label: "Kotak", badge: () => undefined }] : []),
+    { id: "screener", icon: ShieldCheck, tip: "Stop losses of every account, checked all the time", label: "Screener", badge: () => (unsafe() ? String(unsafe()) : undefined) },
+  ] as { id: Page; label: string; icon: LucideIcon; tip: string; badge: () => string | undefined }[]).filter((l) => !(isKotak && l.id === "gtt"));
+  const here = () => links.find((l) => l.id === page())!;
 
   const logout = async () => {
-    try { await api.logout(); qc.clear(); refresh(); } catch (e) { fail(asError(e)); }
+    try { await api.logout(); qc.clear(); app.refresh(); } catch (e) { app.fail(asError(e)); }
   };
 
   return (
-    <div className="flex h-full flex-col bg-bg">
-      <header className="titlebar">
-        <div className="brand"><Logo /></div>
-        <div className="brand-text flex items-center gap-2.5 leading-none">
-          <span className="flex flex-col gap-1">
-            <span className="text-[14px] font-semibold tracking-[-0.01em] text-bright">Executor</span>
-            <span className="text-[11px] text-muted">Angel One</span>
+    <div class="flex h-full flex-col bg-bg">
+      <header class="titlebar">
+        <div class="brand"><Logo /></div>
+        <div class="brand-text flex items-center gap-2.5 leading-none">
+          <span class="flex flex-col gap-1">
+            <span class="text-[14px] font-semibold tracking-[-0.01em] text-bright">Executor</span>
+            <span class="text-[11px] text-muted">{brokerName}</span>
           </span>
-          <span className="mx-1 h-5 w-px bg-line-strong" />
-          {(() => {
-            const here = links.find((l) => l.id === page)!;
-            return <span key={page} className="crumb flex items-center gap-2 text-[13px] font-medium text-bright"><here.icon size={15} aria-hidden className="text-buy" />{here.label}</span>;
-          })()}
+          <span class="mx-1 h-5 w-px bg-line-strong" />
+          <Show when={page()} keyed>{(_) => <span class="crumb flex items-center gap-2 text-[13px] font-medium text-bright"><Dynamic component={here().icon} size={15} class="text-buy" />{here().label}</span>}</Show>
         </div>
-        <div className="flex-1" />
+        <div class="flex-1" />
 
-        <div className="flex items-center gap-2">
-          {accts.length > 1 && <AccountSwitcher accounts={accts} active={active} />}
-          {loggedIn && funds.data && (
-            <span className="cash-chip top-chip" title="Cash available to trade"><Banknote size={14} aria-hidden className="text-muted" /><span className="text-muted">Cash</span><span className="num font-medium text-bright">{inr(funds.data.cash)}</span></span>
-          )}
-          <span className="feed-chip top-chip !gap-3">
-            <Feed on={loggedIn} ok={live} label="Orders" tip="Order updates from Angel One" />
-            <Feed on={loggedIn} ok={feedLive} label="Prices" tip="Live prices from Angel One" />
+        <div class="flex items-center gap-2">
+          <Show when={accts().length > 1}><AccountSwitcher accounts={accts()} active={active} /></Show>
+          <Show when={app.loggedIn && funds.data}>
+            <span class="cash-chip top-chip" title="Cash available to trade"><Banknote size={14} class="text-muted" /><span class="text-muted">Cash</span><span class="num font-medium text-bright">{inr(funds.data!.cash)}</span></span>
+          </Show>
+          <span class="feed-chip top-chip !gap-3">
+            <Feed on={app.loggedIn} ok={app.live} label="Orders" tip={`Order updates from ${brokerName}`} />
+            <Feed on={app.loggedIn} ok={app.feedLive} label="Prices" tip={`Live prices from ${brokerName}`} />
           </span>
         </div>
-        {loggedIn && book.data && book.data.positions.length > 0 && <div className="flex items-center px-2"><DayPanel positions={book.data.positions} /></div>}
+        <Show when={app.loggedIn && book.data && book.data.positions.length > 0}><div class="flex items-center px-2"><DayPanel positions={book.data!.positions} /></div></Show>
 
-        <div className="flex items-center gap-1.5">
+        <div class="flex items-center gap-1.5">
           <Alerts issues={book.data?.issues ?? []} onShow={showIssue} />
           <PrivacySwitch />
           <DisplayMenu />
           <NotificationCenter />
-          {loggedIn ? (
-            <button type="button" className="icon-btn" onClick={logout} title={`Log out ${session?.client ?? ""}`} aria-label="Log out"><LogOut size={15} aria-hidden /></button>
-          ) : (
-            <button className="btn-primary btn-sm" onClick={() => setLogin(true)}><LogIn size={13} aria-hidden />Log in</button>
-          )}
+          <Show when={app.loggedIn} fallback={<button class="btn-primary btn-sm" onClick={() => setLogin(true)}><LogIn size={13} />Log in</button>}>
+            <button type="button" class="icon-btn" onClick={logout} title={`Log out ${app.session?.client ?? ""}`} aria-label="Log out"><LogOut size={15} /></button>
+          </Show>
         </div>
       </header>
 
       <SquareOffAlert data={squareOff.data} failed={squareOff.isError} onShow={() => go("positions")} />
 
-      <div className="workbench">
-        <nav className="rail" aria-label="Pages">
-          <span className="rail-mark" aria-hidden style={{ transform: `translateY(calc(var(--rail-h) * ${links.findIndex((l) => l.id === page)}))` }} />
-          {links.map((l) => (
-            <button key={l.id} type="button" title={`${l.tip}\nKey ${links.indexOf(l) + 1}${l.id === "trade" ? " · / to search" : ""}`} onPointerDown={(e) => e.button === 0 && go(l.id)} onClick={() => go(l.id)} aria-current={page === l.id ? "page" : undefined} className={page === l.id ? "on" : ""}>
-              <l.icon size={18} aria-hidden />
-              <span className="rail-label">{l.label}</span>
-              {l.badge && <span className={`count ${l.id === "orders" ? "warn" : l.id === "accounts" ? "quiet" : ""}`}>{l.badge}</span>}
-            </button>
-          ))}
+      <div class="workbench">
+        <nav class="rail" aria-label="Pages">
+          <span class="rail-mark" aria-hidden="true" style={{ transform: `translateY(calc(var(--rail-h) * ${PAGES.indexOf(page())}))` }} />
+          <For each={links}>
+            {(l, i) => (
+              <button type="button" title={`${l.tip}\nKey ${i() + 1}${l.id === "trade" ? " · / to search" : ""}`} onPointerDown={(e) => e.button === 0 && go(l.id)} onClick={() => go(l.id)} aria-current={page() === l.id ? "page" : undefined} class={page() === l.id ? "on" : ""}>
+                <Dynamic component={l.icon} size={18} />
+                <span class="rail-label">{l.label}</span>
+                <Show when={l.badge()}><span class={`count ${l.id === "orders" || l.id === "screener" ? "warn" : l.id === "accounts" ? "quiet" : ""}`}>{l.badge()}</span></Show>
+              </button>
+            )}
+          </For>
         </nav>
-        <main className="relative min-h-0 min-w-0 flex-1 overflow-hidden">
-          {visited.includes("trade") && <Screen on={page === "trade"} className="overflow-y-auto"><Trade onLogin={askLogin} /></Screen>}
-          {visited.includes("desk") && <Screen on={page === "desk"}><Desk /></Screen>}
-          {visited.includes("orders") && <Screen on={page === "orders"}><Orders /></Screen>}
-          {visited.includes("positions") && <Screen on={page === "positions"}><Positions /></Screen>}
-          {visited.includes("gtt") && <Screen on={page === "gtt"}><Gtt /></Screen>}
-          {visited.includes("account") && <Screen on={page === "account"} className="overflow-y-auto"><Account /></Screen>}
-          {visited.includes("accounts") && <Screen on={page === "accounts"} className="overflow-y-auto"><Accounts /></Screen>}
+        <main class="relative min-h-0 min-w-0 flex-1 overflow-hidden">
+          <Show when={visited().includes("trade")}><Screen on={page() === "trade"} class="overflow-y-auto"><TradePage onLogin={() => setLogin(true)} /></Screen></Show>
+          <Show when={visited().includes("chain")}><Screen on={page() === "chain"} class="overflow-y-auto"><ChainPage /></Screen></Show>
+          <Show when={visited().includes("screener")}><Screen on={page() === "screener"}><ScreenerPage /></Screen></Show>
+          <Show when={visited().includes("desk")}><Screen on={page() === "desk"}><DeskPage /></Screen></Show>
+          <Show when={visited().includes("orders")}><Screen on={page() === "orders"}><OrdersPage /></Screen></Show>
+          <Show when={visited().includes("positions")}><Screen on={page() === "positions"}><PositionsPage /></Screen></Show>
+          <Show when={!isKotak && visited().includes("gtt")}><Screen on={page() === "gtt"}><GttPage /></Screen></Show>
+          <Show when={visited().includes("account")}><Screen on={page() === "account"} class="overflow-y-auto"><AccountPage /></Screen></Show>
+          <Show when={isKite && visited().includes("kite")}><Screen on={page() === "kite"} class="overflow-y-auto"><KitePage /></Screen></Show>
+          <Show when={isKotak && visited().includes("kotak")}><Screen on={page() === "kotak"} class="overflow-y-auto"><KotakPage /></Screen></Show>
+          <Show when={visited().includes("accounts")}><Screen on={page() === "accounts"} class="overflow-y-auto"><AccountsPage /></Screen></Show>
         </main>
       </div>
-      <footer className="statusbar num flex h-6 shrink-0 items-center gap-4 whitespace-nowrap bg-status px-3 text-[11px] text-status-ink">
-        <span>{session?.publicIp ? `Public IP ${session.publicIp}` : `Local IP ${session?.localIp ?? ""}`}</span>
-        <span className="status-extra">{session ? `${session.scrips.toLocaleString("en-IN")} contracts loaded` : ""}</span>
-        {flat && <span className="whitespace-nowrap text-up">All positions zero</span>}
+      <footer class="statusbar num flex h-6 shrink-0 items-center gap-4 whitespace-nowrap bg-status px-3 text-[11px] text-status-ink">
+        <span>{app.session?.publicIp ? `Public IP ${app.session.publicIp}` : `Local IP ${app.session?.localIp ?? ""}`}</span>
+        <span class="status-extra">{app.session ? `${app.session.scrips.toLocaleString("en-IN")} contracts loaded` : ""}</span>
+        <Show when={flat()}><span class="whitespace-nowrap text-up">All positions zero</span></Show>
         <IndexStrip />
-        <span className="flex-1" />
-        {!session?.proxy ? <span>Orders go straight to the exchange</span>
-          : session.proxy.problem ? <span className="text-down" title={session.proxy.problem}>Order proxy problem: {session.proxy.problem}</span>
-          : <span className="text-up">{session.proxy.checked ? `Orders go through your proxy, from ${session.proxy.ip}` : "Checking the order proxy"}</span>}
+        <span class="flex-1" />
+        <Show when={app.session?.proxy} fallback={<span>Orders go straight to the exchange</span>}>
+          {app.session!.proxy!.problem ? <span class="text-down" title={app.session!.proxy!.problem!}>Order proxy problem: {app.session!.proxy!.problem}</span>
+            : <span class="text-up">{app.session!.proxy!.checked ? `Orders go through your proxy, from ${app.session!.proxy!.ip}` : "Checking the order proxy"}</span>}
+        </Show>
         <Shortcuts />
         <Clock />
       </footer>
-      {login && <LoginDialog onClose={() => setLogin(false)} />}
+      <OrderWindows onLogin={() => setLogin(true)} />
+      <Show when={login()}><LoginDialog onClose={() => setLogin(false)} /></Show>
       <Toasts />
       <Tooltips />
     </div>

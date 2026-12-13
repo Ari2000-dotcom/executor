@@ -1,6 +1,6 @@
 // The day's MTM as it went, and the two lines you do not want to cross unnoticed: a loss limit and a target.
 // Recorded by this page for the account on screen, so it starts when Executor is opened. It only warns.
-import { useSyncExternalStore } from "react";
+import { fromStore } from "./ext";
 import { getAccount } from "./api";
 import { dayOf } from "./notify";
 
@@ -38,7 +38,7 @@ const set = (next: Day) => {
 /** the day as it stands, without listening for changes */
 export const getDay = () => today(state, Date.now());
 
-export const useDay = () => useSyncExternalStore((f) => { subs.add(f); return () => { subs.delete(f); }; }, () => state);
+export const useDay = () => fromStore((f) => { subs.add(f); return () => subs.delete(f); }, () => state);
 
 /** Changing a limit arms it again. */
 export const setLimit = (which: Crossed, value: number | null) => set({ ...state, [which]: value, [`${which}Fired`]: false });

@@ -1,13 +1,14 @@
 // Price alerts: a bell when a contract reaches a price. They place no order, and they can only ring while this page
 // is open, because it is this page that watches the live prices.
-import { useSyncExternalStore } from "react";
+import { brokerSuffix } from "./api";
+import { fromStore } from "./ext";
 import { getLtp, subscribeTicks } from "./ticks";
 import { want } from "./watch";
 
 export type PriceAlert = { id: string; exchange: string; token: string; symbol: string; dir: "above" | "below"; price: number; made: number };
 export const MOST = 20;
 
-const KEY = import.meta.env.DEV && location.search.includes("demo") ? "ex-alerts-demo" : "ex-alerts";
+const KEY = (import.meta.env.DEV && location.search.includes("demo") ? "ex-alerts-demo" : "ex-alerts") + brokerSuffix;
 const load = (): PriceAlert[] => {
   try {
     const list = JSON.parse(localStorage.getItem(KEY) || "[]");
@@ -26,7 +27,7 @@ want("alerts", list);
 // added or removed in another browser tab
 window.addEventListener("storage", (e) => { if (e.key === KEY) { list = load(); want("alerts", list); subs.forEach((f) => f()); } });
 
-export const useAlerts = () => useSyncExternalStore((f) => { subs.add(f); return () => { subs.delete(f); }; }, () => list);
+export const useAlerts = () => fromStore((f) => { subs.add(f); return () => subs.delete(f); }, () => list);
 export const addAlert = (a: Omit<PriceAlert, "id" | "made">) => {
   if (list.length < MOST) set([{ ...a, id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`, made: Date.now() }, ...list]);
 };

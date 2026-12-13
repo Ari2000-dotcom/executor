@@ -4,11 +4,66 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+### Errors checked against the brokers' documents
+- Kotak Neo's "unexpected error" (500) on an order is treated as unclear: check before sending again, rather than as a refusal.
+- Zerodha's named errors (margin, holdings, input, order, account) are explained even when the words are new, and so are "order is completed" and the 25 changes per order limit. Chasing on Zerodha stops at 20.
+
+### Market orders as limit orders
+- For each account (Accounts page, Market orders), and on by default: every market order goes as a limit order priced from the best bid or ask plus 0.5%, or the last price with more room. An unfilled one is re-priced every 3 seconds, up to 12 times, the last time much further into the book. A chase limit can stop it, and an order changed by hand is left alone.
+
+### Order windows
+- F1 or + opens a buy window from any page, F2 or - a sell window: the usual ticket, ready to type in. Enter reviews the order and Enter again sends it.
+- F3 opens a basket window: add orders one line at a time, see the margin needed as they are added, pick the accounts, and send with Ctrl+Enter.
+- Opened over the Executor page, these windows offer the strikes of the underlying and expiry on screen at once: type a strike, and c or p.
+
+### Stop loss screener
+- The server checks every logged in account's stop losses every few seconds, with or without a page open. A new Screener page lists each position as protected, missing a stop loss, covered in part, covered too much, on the wrong side or already passed, and the menu shows how many need attention.
+- The Desk can show all accounts together, like Positions and Orders.
+
+### Option chain
+- A new Executor page, first in the menu, shows an underlying and expiry with the quantity you hold on each strike (sold shown as minus), breakevens, and what your options make at each strike at expiry. A position leaves it when its stop loss fills. It also shows the time value left (what there is still to collect or lose), put-call parity at each strike, and the Desk's positions table beside the chain, with buy quantity, sell quantity and profit or loss.
+
+### Margin check before sending
+- A basket's margin is checked for all its orders together before the first one leaves. If it is short, or cannot be read, none is sent.
+- A basket can go to several ticked accounts at once. Each has its own margin check and order queue.
+- Stop losses, exits and cancels take the next free place in the order queue, ahead of new entries. Angel One accounts send 9 orders per 1.1 seconds.
+- Baskets hold up to 24 legs and are sent by the server: all buys together, then all sells the moment the order updates say the buys filled. If a buy does not go through, no sell is sent. A sell that is refused no longer stops the other sells.
+- A basket's margin is checked while the review box is open, so Send does not wait for it. The check counts for 10 seconds and only if no order has done anything since.
+- Funds are read again on every order update, so the margin check and the screen have them at once.
+- A single order is checked the same way. Units that only close an open position, exits and stop losses are not held back.
+- Angel One: hedges against positions you already hold are not counted. Kotak Neo prices one order at a time, so hedges are not counted at all. Both can refuse an order the broker would have taken.
+
+### Safer stop losses
+- A stop loss the broker clearly refuses is tried 3 more times (1, 3, 8 seconds), and later fills are still covered. One that may have gone is never sent again.
+- The watcher waits through a lost login and survives a restart. After a restart it checks the position before sending anything.
+- A stop loss trigger the price has already passed is refused before the entry goes out.
+- Two quick stop loss requests for one position can no longer both go.
+- Executor's own order count now stops new entries earlier, keeping room for cancels, exits and stop losses.
+
+### Orders whose reply is lost
+- When the broker gives no usable answer to an order, Executor looks for it in the order book and, if it is there, carries on as sent (so a stop loss still follows the fill). It never sends the order again.
+- Orders without a tag of your own now carry a unique one (starting `ex`, `sl` or `exit`). Orders with a typed tag are not looked up.
+
+### Faster with many accounts
+- One order to many accounts is sent much sooner: with 1,000 test accounts, 0.35 s instead of 2.3 s.
+- With 1,000 connections kept open, the last of 1,000 orders leaves in 20 to 40 ms.
+- Each account keeps its own connection open, accounts log in ten at a time, and open a price connection only when they need one.
+- The account list is shown 100 at a time, and Send to can be searched.
+
+### Added
+- Kotak Neo accounts: TOTP and MPIN login, orders (with AMO), stop losses on fills, positions, holdings, funds, margin,
+  live prices and order updates, and a Kotak page with quotes, history, option chain and order trail.
+- Zerodha accounts through Kite Connect v3, beside Angel One: login, orders, stop losses on fills, positions, holdings,
+  funds, GTT, live prices and order updates, and a Kite page for alerts, special order types, quotes, history, margins,
+  charges and mutual funds.
+
 ### Fixed
 - One Escape now closes only the panel or dialog opened last; the two side panels no longer open over each other.
 - On narrow windows the 3:25 PM warning starts as an edge tab, so it does not cover the order ticket.
 
 ### Changed
+- The web page is now written in SolidJS instead of React. It looks and works the same; the script sent to the
+  browser is about 40% smaller, and only the figures that change are redrawn.
 - A basket sends no sell until every buy has filled. Order guards: a lot limit and no new orders after the loss
   limit. A day report with turnover, rejections and your own note.
 - Basket orders (reviewed first, buys sent first, stops at the first problem), a watchlist, and live index levels in

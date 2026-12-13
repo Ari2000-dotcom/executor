@@ -97,7 +97,7 @@ const cell = (v: unknown) => {
 };
 
 export function toCsv(list: Entry[]) {
-  const head = ["Time (IST)", "First seen (IST)", "Times", "Level", "Type", "Account", "Title", "Message", "What to do", "Angel One said", "Underlying", "Strike price", "Option", "Expiry date", "Side", ...FACT_NAMES.map(([, name]) => name)];
+  const head = ["Time (IST)", "First seen (IST)", "Times", "Level", "Type", "Account", "Title", "Message", "What to do", "Broker said", "Underlying", "Strike price", "Option", "Expiry date", "Side", ...FACT_NAMES.map(([, name]) => name)];
   const parts = (e: Entry) => { const c = e.facts?.symbol ? contractOf(e.facts.symbol) : null; return [c?.under, c?.strike, c?.kind, c?.expiry]; };
   const rows = list.map((e) => [stamp(e.at), e.first ? stamp(e.first) : "", e.n ?? 1, LEVEL_WORD[e.level], CAT_WORD[e.cat], e.account, e.title, e.message, e.hint, e.broker,
     ...parts(e), e.facts?.side, ...FACT_NAMES.map(([k]) => e.facts?.[k])]);

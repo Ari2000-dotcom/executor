@@ -14,8 +14,17 @@ pub struct AccountCfg {
     pub id: String,
     #[serde(default)]
     pub label: String,
+    /// "angel" (the default when empty), "kite" or "kotak"
+    #[serde(default)]
+    pub broker: String,
     #[serde(default)]
     pub api_key: String,
+    /// Kite only: the secret of the Kite Connect app
+    #[serde(default)]
+    pub api_secret: String,
+    /// Kotak Neo only: the registered mobile number
+    #[serde(default)]
+    pub mobile: String,
     #[serde(default)]
     pub client: String,
     #[serde(default)]
@@ -28,8 +37,10 @@ pub struct AccountCfg {
 
 impl AccountCfg {
     /// Key, client code, PIN and TOTP secret are all saved, so the program can log in without help.
+    /// Never for Zerodha: Kite wants the person to sign in on its own page every day.
     pub fn can_auto_login(&self) -> bool {
-        !self.api_key.is_empty()
+        crate::angel::Broker::parse(&self.broker) != crate::angel::Broker::Kite
+            && !self.api_key.is_empty()
             && !self.client.is_empty()
             && !self.pin.is_empty()
             && !self.totp_secret.is_empty()
