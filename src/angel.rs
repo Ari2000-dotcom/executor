@@ -1200,6 +1200,14 @@ impl Angel {
     /// Angel One allows 9 order calls a second, 500 a minute and 1000 an hour (place, modify and cancel together).
     /// The per second part is handled by the gate. This counts the minute and the hour so a big split order
     /// cannot silently run into a refusal halfway.
+    async fn take_order_turn(&self, protective: bool) {
+        if protective {
+            self.gates.orders.wait_first().await;
+        } else {
+            self.gates.orders.wait().await;
+        }
+    }
+
     async fn spend(&self, protective: bool) -> Result<(), AppError> {
         // Kite: 400 a minute and 5000 a day. Angel One: 500 a minute and 1000 an hour.
         // Kotak Neo publishes no such counts; its own refusals are shown if there are any.
@@ -1318,21 +1326,27 @@ impl Angel {
     }
 
     pub async fn modify(&self, input: &Value) -> Result<Value, AppError> {
+        self.modify_queued(input, true).await
+    }
+
+    /// A change that is not protective (re-pricing an entry) waits behind stop losses, exits and cancels, and
+    /// leaves them their share of the minute's and the hour's order calls.
+    pub async fn modify_queued(&self, input: &Value, protective: bool) -> Result<Value, AppError> {
         let mut body = build_modify(input)?;
         if self.is_kite() {
             body["variety"] = input["variety"].clone(); // Kite's own names, which build_modify does not keep
-            return self.kite_modify(&body).await;
+            return self.kite_modify(&body, protective).await;
         }
         if self.is_kotak() {
             body["variety"] = input["variety"].clone();
-            return self.kotak_modify(&body).await;
+            return self.kotak_modify(&body, protective).await;
         }
         let first = s(&body, "variety");
         let mut first_err: Option<AppError> = None;
         for v in variety_tries(&first) {
             body["variety"] = json!(v);
-            self.spend(true).await?;
-            self.gates.orders.wait_first().await;
+            self.spend(protective).await?;
+            self.take_order_turn(protective).await;
             match self
                 .secure(
                     Method::POST,

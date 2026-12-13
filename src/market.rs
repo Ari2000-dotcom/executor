@@ -33,7 +33,7 @@ impl Default for Rule {
             on: true,
             bidask: true,
             adjust: "0.5%".into(),
-            times: 12,
+            times: 4,
             every_seconds: 3,
             force_last: true,
             max_chase: "0".into(),
@@ -163,7 +163,11 @@ pub fn rule(a: &App) -> Rule {
     if let Some(r) = a.market.rule.read().unwrap().clone() {
         return r;
     }
-    let r = all().remove(&a.id).unwrap_or_default();
+    // Angel One and Zerodha protect a market order themselves; Kotak Neo offers nothing for it
+    let r = all().remove(&a.id).unwrap_or_else(|| Rule {
+        on: a.angel.is_kotak(),
+        ..Rule::default()
+    });
     *a.market.rule.write().unwrap() = Some(r.clone());
     r
 }
@@ -380,7 +384,9 @@ pub fn chase(a: Arc<App>, sent: Value, orderid: String) {
                 "quantity": text(&row, "quantity"), "tradingsymbol": symbol, "symboltoken": text(&sent, "symboltoken"),
                 "exchange": text(&sent, "exchange"), "transactiontype": text(&sent, "transactiontype"),
             });
-            match a.angel.modify(&change).await {
+            // only an exit or a stop loss goes to the front of the order queue
+            let protective = crate::angel::is_protective(&sent);
+            match a.angel.modify_queued(&change, protective).await {
                 Ok(_) => {
                     ours = next;
                     crate::log(&a, "info", format!("Order {orderid} moved to {next:.2} to fill it (try {attempt} of {times})."));

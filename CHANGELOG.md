@@ -12,7 +12,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - Zerodha's named errors (margin, holdings, input, order, account) are explained even when the words are new, and so are "order is completed" and the 25 changes per order limit. Chasing on Zerodha stops at 20.
 
 ### Market orders as limit orders
-- For each account (Accounts page, Market orders), and on by default: every market order goes as a limit order priced from the best bid or ask plus 0.5%, or the last price with more room. An unfilled one is re-priced every 3 seconds, up to 12 times, the last time much further into the book. A chase limit can stop it, and an order changed by hand is left alone.
+- For each account (Accounts page, Market orders), on by default for Kotak Neo only: every market order goes as a limit order priced from the best bid or ask plus 0.5%, or the last price with more room. An unfilled one is re-priced every 3 seconds, up to 4 times, the last time much further into the book. A chase limit can stop it, and an order changed by hand is left alone. Re-pricing an entry waits behind stop losses, exits and cancels.
 
 ### Order windows
 - F1 or + opens a buy window from any page, F2 or - a sell window: the usual ticket, ready to type in. Enter reviews the order and Enter again sends it.
