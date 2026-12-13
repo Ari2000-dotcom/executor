@@ -1,7 +1,7 @@
 // Shared state: login session, live order feed and the notification log.
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { addr, api, asError, type ApiError, type Book, type Order, type Session } from "./api";
+import { createContext, createEffect, createMemo, createSignal, onCleanup, useContext, type JSX } from "solid-js";
+import { createQuery, queryClient as qc } from "./query";
+import { addr, api, asError, learnBroker, type ApiError, type Book, type Order, type Session } from "./api";
 import { pushTicks } from "./ticks";
 import { popUp } from "./components/Toasts";
 import { play } from "./sound";
@@ -28,55 +28,54 @@ type Ctx = {
 };
 
 const C = createContext<Ctx>(null as unknown as Ctx);
+/** Read its fields where they are used (app.loggedIn), never by taking them apart, or they stop updating. */
 export const useApp = () => useContext(C);
 
-export function AppProvider({ children }: { children: ReactNode }) {
-  const qc = useQueryClient();
-  const [entries, setEntries] = useState<Entry[]>(loadLog);
-  const quiet = useRef(false);
-  const account = useRef<string | undefined>(undefined);
-  const [live, setLive] = useState(false);
-  const [feedLive, setFeedLive] = useState(false);
-  const soon = useRef<number | undefined>(undefined);
-  const lastQuiet = useRef({ key: "", at: 0 });
+export function AppProvider(props: { children: JSX.Element }) {
+  const [entries, setEntries] = createSignal<Entry[]>(loadLog());
+  let quiet = false;
+  let account: string | undefined;
+  const [live, setLive] = createSignal(false);
+  const [feedLive, setFeedLive] = createSignal(false);
+  let soon: number | undefined;
+  let lastQuiet = { key: "", at: 0 };
 
-  const session = useQuery({ queryKey: ["session"], queryFn: api.session, refetchInterval: 5000 });
-  const loggedIn = !!session.data?.loggedIn;
-  account.current = (session.data as { account?: { label?: string } } | undefined)?.account?.label || session.data?.client || account.current;
-  useEffect(() => saveLog(entries), [entries]);
+  const session = createQuery(() => ({ queryKey: ["session"], queryFn: api.session, refetchInterval: 5000 }));
+  const loggedIn = createMemo(() => !!session.data?.loggedIn);
+  createEffect(() => { account = (session.data as { account?: { label?: string } } | undefined)?.account?.label || session.data?.client || account; });
+  createEffect(() => saveLog(entries()));
+  createEffect(() => learnBroker(session.data?.broker));
   // cleared in another browser tab: clear here too, or this tab would write the old lines back
-  useEffect(() => {
-    const other = (e: StorageEvent) => { if (e.key === LOG_KEY && e.newValue === null) setEntries([]); };
-    window.addEventListener("storage", other);
-    return () => window.removeEventListener("storage", other);
-  }, []);
+  const other = (e: StorageEvent) => { if (e.key === LOG_KEY && e.newValue === null) setEntries([]); };
+  window.addEventListener("storage", other);
+  onCleanup(() => window.removeEventListener("storage", other));
 
-  const notify = useCallback((d: Draft, pop = false, merge = false) => {
-    const draft = { ...d, account: d.account ?? account.current };
+  const notify = (d: Draft, pop = false, merge = false) => {
+    const draft = { ...d, account: d.account ?? account };
     const at = Date.now();
     setEntries((l) => addEntry(l, draft, merge, at));
-    if (pop && !quiet.current) popUp({ ...draft, id: "", at });
+    if (pop && !quiet) popUp({ ...draft, id: "", at });
     // heard for what pops up, and for a fill, which is quiet on screen
     if (pop || (draft.cat === "order" && draft.level === "ok")) play(draft.level);
-  }, []);
-  const log = useCallback((level: Level, msg: string) => notify({ level, cat: "system", title: msg }), [notify]);
-  const clearLog = useCallback(() => { setEntries([]); localStorage.removeItem(LOG_KEY); localStorage.removeItem(READ_KEY); }, []);
-  const setQuiet = useCallback((on: boolean) => { quiet.current = on; }, []);
-  const fail = useCallback((e: unknown) => {
+  };
+  const log = (level: Level, msg: string) => notify({ level, cat: "system", title: msg });
+  const clearLog = () => { setEntries([]); localStorage.removeItem(LOG_KEY); localStorage.removeItem(READ_KEY); };
+  const setQuiet = (on: boolean) => { quiet = on; };
+  const fail = (e: unknown) => {
     const x = asError(e);
     // The same background problem does not pop up again for a minute; the log still counts it.
     const key = x.code + x.title;
-    const again = key === lastQuiet.current.key && Date.now() - lastQuiet.current.at < 60000;
-    if (!again) lastQuiet.current = { key, at: Date.now() };
+    const again = key === lastQuiet.key && Date.now() - lastQuiet.at < 60000;
+    if (!again) lastQuiet = { key, at: Date.now() };
     notify({ level: "error", cat: "system", title: x.title, message: x.message, hint: x.hint, broker: x.broker }, !again, true);
-  }, [notify]);
-  const good = useCallback((title: string, message: string) => notify({ level: "ok", cat: /account|logged/i.test(title) ? "system" : "order", title, message }, true), [notify]);
-  const refresh = useCallback(() => {
+  };
+  const good = (title: string, message: string) => notify({ level: "ok", cat: /account|logged/i.test(title) ? "system" : "order", title, message }, true);
+  const refresh = () => {
     for (const k of ["session", "book", "funds", "trades", "holdings", "gtt", "abook", "afunds"]) qc.invalidateQueries({ queryKey: [k] });
-  }, [qc]);
+  };
 
   // An order update from the exchange changes the row on screen at once; the full book follows a moment later.
-  const patchOrder = useCallback((o: Record<string, string>) => {
+  const patchOrder = (o: Record<string, string>) => {
     qc.setQueryData<Book>(["book"], (b) => {
       if (!b) return b;
       const id = String(o.orderid || "");
@@ -90,13 +89,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
       const orders = b.orders.slice(); orders[i] = next;
       return { ...b, orders };
     });
-    clearTimeout(soon.current);
-    soon.current = window.setTimeout(() => { qc.invalidateQueries({ queryKey: ["book"] }); qc.invalidateQueries({ queryKey: ["funds"] }); }, 700);
-  }, [qc]);
+    clearTimeout(soon);
+    soon = window.setTimeout(() => { qc.invalidateQueries({ queryKey: ["book"] }); qc.invalidateQueries({ queryKey: ["funds"] }); }, 700);
+  };
 
   // dev server with ?demo only: sample lines, so the log has something to show
-  useEffect(() => {
-    if (!(import.meta.env.DEV && location.search.includes("demo")) || loadLog().length) return;
+  if (import.meta.env.DEV && location.search.includes("demo") && !loadLog().length) {
     let alive = true;
     void import("./demo").then((d) => {
       if (!alive) return;
@@ -104,26 +102,25 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setEntries((l) => (l.length ? l : older.reduceRight((all, n) => addEntry(all, n, false, Date.now() - n.ago * 1000), [] as Entry[])));
       window.setTimeout(() => notify(latest, true), 800);
     });
-    return () => { alive = false; };
-  }, [notify]);
+    onCleanup(() => { alive = false; });
+  }
 
   // price alerts ring through the same log and pop-ups as everything else
-  useEffect(() => watching(loggedIn), [loggedIn]);
-  useEffect(() => listen((a, last) => notify({
+  createEffect(() => { const stop = watching(loggedIn()); if (typeof stop === "function") onCleanup(stop); });
+  const unlisten = listen((a, last) => notify({
     level: "warn", cat: "risk", title: "Price alert reached",
     message: `The price ${a.dir === "above" ? "rose to" : "fell to"} ${last.toFixed(2)}. Your alert was ${a.price.toFixed(2)}.`,
     facts: { symbol: a.symbol },
-  }, true)), [notify]);
+  }, true));
+  if (typeof unlisten === "function") onCleanup(unlisten);
 
   // a rejected login token anywhere means the session query should re-check
-  useEffect(() => {
-    const h = () => qc.invalidateQueries({ queryKey: ["session"] });
-    window.addEventListener("session-lost", h);
-    return () => window.removeEventListener("session-lost", h);
-  }, [qc]);
+  const lost = () => qc.invalidateQueries({ queryKey: ["session"] });
+  window.addEventListener("session-lost", lost);
+  onCleanup(() => window.removeEventListener("session-lost", lost));
 
   // live feed from the server (order updates from Angel One arrive here)
-  useEffect(() => {
+  {
     let ws: WebSocket | null = null;
     let timer: number | undefined;
     let closed = false;
@@ -138,6 +135,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
         else if (v.type === "ticks") pushTicks(v.t);
         else if (v.type === "notice") { notify({ level: v.good ? "ok" : "warn", cat: "system", title: v.title, message: v.message, hint: v.hint }, true); refresh(); }
         else if (v.type === "session") { qc.invalidateQueries({ queryKey: ["session"] }); refresh(); }
+        // the server has just read the funds again after an order update: it has them ready
+        else if (v.type === "funds") qc.invalidateQueries({ queryKey: ["funds"] });
         else if (v.type === "order") {
           const facts = orderFacts(v.order);
           if (v.code === "AB03" && v.reason)
@@ -149,14 +148,18 @@ export function AppProvider({ children }: { children: ReactNode }) {
       ws.onclose = () => { setLive(false); if (!closed) timer = window.setTimeout(connect, 2000); };
     };
     connect();
-    return () => { closed = true; clearTimeout(timer); ws?.close(); };
-  }, [qc, log, notify, refresh, patchOrder]);
+    onCleanup(() => { closed = true; clearTimeout(timer); ws?.close(); });
+  }
 
-  const value = useMemo<Ctx>(
-    () => ({ session: session.data, loggedIn, live: live || !!session.data?.wsConnected, feedLive: feedLive || !!session.data?.feedConnected, entries, log, notify, clearLog, setQuiet, fail, good, refresh }),
-    [session.data, loggedIn, live, feedLive, entries, log, notify, clearLog, setQuiet, fail, good, refresh],
-  );
-  return <C.Provider value={value}>{children}</C.Provider>;
+  const value: Ctx = {
+    get session() { return session.data; },
+    get loggedIn() { return loggedIn(); },
+    get live() { return live() || !!session.data?.wsConnected; },
+    get feedLive() { return feedLive() || !!session.data?.feedConnected; },
+    get entries() { return entries(); },
+    log, notify, clearLog, setQuiet, fail, good, refresh,
+  };
+  return <C.Provider value={value}>{props.children}</C.Provider>;
 }
 
 export type { ApiError };

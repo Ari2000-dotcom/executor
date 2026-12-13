@@ -1,31 +1,29 @@
 // On the order ticket: the money of this option order, with the sum written out so it can be checked at a glance.
+import { Show } from "solid-js";
 import { inr } from "../api";
 import { breakeven, limits, type Option } from "../premium";
 import { moneyness, useSpot } from "../indices";
 
 const rs = (v: number | null) => (v === null ? "Not capped" : `Rs ${inr(v)}`);
 
-export default function PremiumCalc({ under, option, price, units, lots, lot, accounts, selling, live }: {
-  under: string; option: Option; price: number; units: number; lots: number; lot: number; accounts: number; selling: boolean; live: boolean;
-}) {
-  const total = price * units;
-  const spot = useSpot(under);
-  const { gain, loss } = limits(option, price, units, selling);
+export default function PremiumCalc(props: { under: string; option: Option; price: number; units: number; lots: number; lot: number; accounts: number; selling: boolean; live: boolean }) {
+  const spot = useSpot(() => props.under);
+  const l = () => limits(props.option, props.price, props.units, props.selling);
   return (
-    <section className="premium" aria-label="Premium calculation" title="Before brokerage and taxes. Most you can make or lose is for this one leg held to expiry.">
-      <div className="premium-total">
-        <span>{selling ? "Premium you receive" : "Premium you pay"}</span>
-        <b className="num money">Rs {inr(total)}</b>
+    <section class="premium" aria-label="Premium calculation" title="Before brokerage and taxes. Most you can make or lose is for this one leg held to expiry.">
+      <div class="premium-total">
+        <span>{props.selling ? "Premium you receive" : "Premium you pay"}</span>
+        <b class="num money">Rs {inr(props.price * props.units)}</b>
       </div>
-      <div className="premium-sum num">
-        {inr(price)} {live ? "(LTP)" : "(your price)"} × {units} qty
-        <span>{accounts > 1 ? `all ${accounts} accounts` : `${lots} lot${lots > 1 ? "s" : ""} × ${lot}`}</span>
+      <div class="premium-sum num">
+        {inr(props.price)} {props.live ? "(LTP)" : "(your price)"} × {props.units} qty
+        <span>{props.accounts > 1 ? `all ${props.accounts} accounts` : `${props.lots} lot${props.lots > 1 ? "s" : ""} × ${props.lot}`}</span>
       </div>
-      {!!spot && <div className="premium-sum num"><span>{under} {inr(spot)}</span><span>{moneyness(option.kind, option.strike, spot)}</span></div>}
+      <Show when={spot()}><div class="premium-sum num"><span>{props.under} {inr(spot()!)}</span><span>{moneyness(props.option.kind, props.option.strike, spot()!)}</span></div></Show>
       <dl>
-        <div><dt>Breakeven</dt><dd className="num">{inr(breakeven(option, price))}</dd></div>
-        <div><dt>Most you can make</dt><dd className="num money text-up">{rs(gain)}</dd></div>
-        <div><dt>Most you can lose</dt><dd className="num money text-down">{rs(loss)}</dd></div>
+        <div><dt>Breakeven</dt><dd class="num">{inr(breakeven(props.option, props.price))}</dd></div>
+        <div><dt>Most you can make</dt><dd class="num money text-up">{rs(l().gain)}</dd></div>
+        <div><dt>Most you can lose</dt><dd class="num money text-down">{rs(l().loss)}</dd></div>
       </dl>
     </section>
   );

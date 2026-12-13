@@ -9,7 +9,7 @@ let allowed = false;
 
 function send(again = false) {
   if (!allowed) return;
-  const list = [...new Map([...wants.values()].flat().map((i) => [`${i.exchange}|${i.token}`, { exchange: i.exchange, token: i.token }])).values()].slice(0, 50);
+  const list = [...new Map([...wants.values()].flat().map((i) => [`${i.exchange}|${i.token}`, { exchange: i.exchange, token: i.token }])).values()].slice(0, 150);
   const key = JSON.stringify(list);
   if (!again && key === sent) return;
   if (!list.length && !sent) return;

@@ -8,9 +8,62 @@ use crate::totp;
 use reqwest::Method;
 use serde_json::{json, Value};
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicU16, AtomicUsize, Ordering};
 use std::time::Duration;
 use tokio::sync::{broadcast, watch, Mutex, RwLock};
 use tokio::time::Instant;
+
+/// Zerodha's side of this client. A child module, so it works on the same login, gates and event stream.
+#[path = "kite.rs"]
+pub mod kite;
+
+/// Kotak Neo's side of this client.
+#[path = "kotak.rs"]
+pub mod kotak;
+
+/// Error texts were written for Angel One; say the name of the broker the account is with.
+pub fn words(mut e: AppError, broker: &str) -> AppError {
+    let fix = |t: &str| {
+        t.replace("Angel One", broker)
+            .replace("SmartAPI", "the broker's API")
+    };
+    e.title = fix(&e.title);
+    e.message = fix(&e.message);
+    e.hint = fix(&e.hint);
+    e
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
+pub enum Broker {
+    #[default]
+    Angel,
+    Kite,
+    Kotak,
+}
+
+impl Broker {
+    pub fn parse(s: &str) -> Self {
+        match s.trim().to_lowercase().as_str() {
+            "kite" | "zerodha" => Broker::Kite,
+            "kotak" | "neo" => Broker::Kotak,
+            _ => Broker::Angel,
+        }
+    }
+    pub fn id(self) -> &'static str {
+        match self {
+            Broker::Angel => "angel",
+            Broker::Kite => "kite",
+            Broker::Kotak => "kotak",
+        }
+    }
+    pub fn name(self) -> &'static str {
+        match self {
+            Broker::Angel => "Angel One",
+            Broker::Kite => "Zerodha",
+            Broker::Kotak => "Kotak Neo",
+        }
+    }
+}
 
 #[derive(Clone)]
 pub struct Session {
@@ -27,6 +80,10 @@ pub struct Creds {
     pub client: String,
     pub pin: String,
     pub totp_secret: Option<String>,
+    /// Kite only
+    pub api_secret: String,
+    /// Kotak Neo only
+    pub mobile: String,
 }
 
 /// Spaces calls out so the broker's per second limits are never crossed.
@@ -53,12 +110,23 @@ impl Gate {
     }
 }
 
-/// "No more than `limit` calls in any `window`". Angel One allows 9 order calls per second, so 8 in 1.05 seconds is safe.
+/// "No more than `limit` calls in any `window`". Angel One allows 9 order calls per second: 9 in 1.1 seconds leaves
+/// a little room for the two clocks not agreeing.
 /// Unlike a fixed pause between calls, a single order never waits and a burst (split orders) goes out at once.
 pub struct SlidingGate {
     sent: Mutex<VecDeque<Instant>>,
     limit: usize,
     window: Duration,
+    /// protective calls waiting: a new entry does not take a free place while one of these wants it
+    urgent: AtomicUsize,
+}
+
+/// Counts one protective call as waiting until it has its place, or is given up.
+struct Waiting<'a>(&'a AtomicUsize);
+impl Drop for Waiting<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 impl SlidingGate {
@@ -67,9 +135,19 @@ impl SlidingGate {
             sent: Mutex::new(VecDeque::new()),
             limit,
             window: Duration::from_millis(window_ms),
+            urgent: AtomicUsize::new(0),
         }
     }
     pub async fn wait(&self) {
+        self.take(false).await
+    }
+    /// For stop losses, exits, changes and cancels: ahead of any new entry that is waiting.
+    pub async fn wait_first(&self) {
+        self.urgent.fetch_add(1, Ordering::SeqCst);
+        let _waiting = Waiting(&self.urgent);
+        self.take(true).await
+    }
+    async fn take(&self, first: bool) {
         loop {
             let sleep_for = {
                 let mut q = self.sent.lock().await;
@@ -81,13 +159,18 @@ impl SlidingGate {
                 {
                     q.pop_front();
                 }
-                if q.len() < self.limit {
+                let held_back = !first && self.urgent.load(Ordering::SeqCst) > 0;
+                if q.len() < self.limit && !held_back {
                     q.push_back(now);
                     return;
                 }
-                self.window
-                    .saturating_sub(now.duration_since(*q.front().unwrap()))
-                    + Duration::from_millis(2)
+                match q.front() {
+                    Some(oldest) if q.len() >= self.limit => {
+                        self.window.saturating_sub(now.duration_since(*oldest))
+                            + Duration::from_millis(2)
+                    }
+                    _ => Duration::from_millis(2),
+                }
             };
             tokio::time::sleep(sleep_for).await;
         }
@@ -106,8 +189,17 @@ pub struct Gates {
     pub quote: Gate,
 }
 
+/// The broker client of one account. Named for Angel One, which came first; `broker` says which it speaks to.
 pub struct Angel {
+    pub broker: Broker,
+    /// Kotak Neo only: the price and order feed addresses its login gave
+    pub urls: RwLock<(String, String)>,
+    /// the account's id, used to keep a Kite login across restarts
+    pub account: String,
     http: reqwest::Client,
+    /// this account's own connection, used once it has been warmed, so its order does not queue for one
+    own: reqwest::Client,
+    warmed: std::sync::atomic::AtomicBool,
     base: String,
     /// when set, order calls go through it and nowhere else
     pub proxy: Option<Proxy>,
@@ -119,6 +211,8 @@ pub struct Angel {
     renew_lock: Mutex<()>,
     budget: Mutex<VecDeque<std::time::Instant>>,
     pub gates: Gates,
+    /// the last order book read, shared by everything that only wants to see how orders are getting on
+    recent_book: Mutex<Option<(Instant, Value)>>,
     pub events: broadcast::Sender<String>,
     pub token_tx: watch::Sender<Option<String>>,
 }
@@ -143,45 +237,139 @@ fn price_str(p: f64) -> String {
     format!("{:.2}", p)
 }
 
+fn new_http() -> reqwest::Client {
+    reqwest::Client::builder()
+        .timeout(Duration::from_secs(15))
+        .connect_timeout(Duration::from_secs(8))
+        .build()
+        .expect("http client")
+}
+
+/// The pool shared by accounts that are not kept warm: they reuse whatever connections are already open.
+fn shared_http() -> reqwest::Client {
+    static CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+    CLIENT.get_or_init(new_http).clone()
+}
+
+/// This computer's own address and network card, looked up once however many accounts there are.
+fn this_computer() -> (String, String) {
+    static FOUND: std::sync::OnceLock<(String, String)> = std::sync::OnceLock::new();
+    FOUND
+        .get_or_init(|| {
+            let ip = std::env::var("ANGEL_LOCAL_IP")
+                .ok()
+                .filter(|x| !x.is_empty())
+                .unwrap_or_else(|| {
+                    std::net::UdpSocket::bind("0.0.0.0:0")
+                        .and_then(|sock| sock.connect("8.8.8.8:80").map(|_| sock))
+                        .and_then(|sock| sock.local_addr())
+                        .map(|a| a.ip().to_string())
+                        .unwrap_or_else(|_| "127.0.0.1".into())
+                });
+            let mac = std::env::var("ANGEL_MAC")
+                .ok()
+                .filter(|x| !x.is_empty())
+                .unwrap_or_else(|| {
+                    mac_address::get_mac_address()
+                        .ok()
+                        .flatten()
+                        .map(|m| m.to_string())
+                        .unwrap_or_else(|| "00:00:00:00:00:00".into())
+                });
+            (ip, mac)
+        })
+        .clone()
+}
+
+/// A tag no other order has, so an order whose reply was lost can be found in the order book. It replaces only
+/// an empty tag or the app's own "sl" and "exit"; a tag typed by the user is left alone and gives None.
+/// Letters and digits only, and under 20 of them: the limits of all three brokers.
+fn unique_tag(given: &str) -> Option<String> {
+    static COUNT: AtomicU16 = AtomicU16::new(0);
+    let kind = match given {
+        "" => "ex",
+        "sl" | "exit" => given,
+        _ => return None,
+    };
+    let now = chrono::Utc::now().timestamp_millis();
+    let n = COUNT.fetch_add(1, Ordering::Relaxed);
+    Some(format!("{kind}{now:x}{n:04x}"))
+}
+
+/// The one order in the book carrying this tag, if there is exactly one and it is the same side and quantity.
+fn order_with_tag<'a>(book: &'a Value, tag: &str, sent: &Value) -> Option<&'a Value> {
+    let mut found = book.as_array()?.iter().filter(|o| {
+        s(o, "ordertag") == tag
+            && s(o, "transactiontype") == s(sent, "transactiontype")
+            && num(o, "quantity") == num(sent, "quantity")
+            && !s(o, "orderid").is_empty()
+    });
+    let first = found.next()?;
+    found.next().is_none().then_some(first)
+}
+
+/// A stop loss or an exit: it may use the part of the order allowance that new entries leave free.
+pub fn is_protective(body: &Value) -> bool {
+    let tag = s(body, "ordertag");
+    tag.starts_with("sl") || tag.starts_with("exit")
+}
+
 impl Angel {
+    /// A client that is already logged in to a pretend broker at `address`.
+    #[cfg(test)]
+    pub async fn pretend(address: String) -> Self {
+        let mut angel = Angel::with_proxy(
+            broadcast::channel(256).0,
+            watch::channel(None).0,
+            None,
+            Broker::Angel,
+            "test",
+        );
+        angel.base = address;
+        *angel.creds.write().await = Some(Creds {
+            api_key: "k".into(),
+            api_secret: String::new(),
+            client: "C".into(),
+            pin: String::new(),
+            totp_secret: None,
+            mobile: String::new(),
+        });
+        *angel.session.write().await = Some(Session {
+            jwt: "j".into(),
+            refresh: "r".into(),
+            feed: "f".into(),
+            client: "C".into(),
+            since: chrono::Local::now(),
+        });
+        angel
+    }
+
     /// One client per Angel One account: each has its own proxy, login, rate gates and event stream.
     pub fn with_proxy(
         events: broadcast::Sender<String>,
         token_tx: watch::Sender<Option<String>>,
         proxy: Option<Proxy>,
+        broker: Broker,
+        account: &str,
     ) -> Self {
-        let local_ip = std::env::var("ANGEL_LOCAL_IP")
-            .ok()
-            .filter(|x| !x.is_empty())
-            .unwrap_or_else(|| {
-                std::net::UdpSocket::bind("0.0.0.0:0")
-                    .and_then(|sock| sock.connect("8.8.8.8:80").map(|_| sock))
-                    .and_then(|sock| sock.local_addr())
-                    .map(|a| a.ip().to_string())
-                    .unwrap_or_else(|_| "127.0.0.1".into())
-            });
-        let mac = std::env::var("ANGEL_MAC")
-            .ok()
-            .filter(|x| !x.is_empty())
-            .unwrap_or_else(|| {
-                mac_address::get_mac_address()
-                    .ok()
-                    .flatten()
-                    .map(|m| m.to_string())
-                    .unwrap_or_else(|| "00:00:00:00:00:00".into())
-            });
+        let (local_ip, mac) = this_computer();
         let base = std::env::var("ANGEL_BASE")
             .ok()
             .filter(|x| !x.is_empty())
             .unwrap_or_else(|| "https://apiconnect.angelone.in".into())
             .trim_end_matches('/')
             .to_string();
+        let kite = broker == Broker::Kite;
+        let base = if kite { kite::api_base() } else { base };
+        // Kite allows 10 calls a second (quotes 1, history 3); Angel One's limits are tighter
+        let gap = |angel: u64, kite_ms: u64| Gate::new(if kite { kite_ms } else { angel });
         Self {
-            http: reqwest::Client::builder()
-                .timeout(Duration::from_secs(15))
-                .connect_timeout(Duration::from_secs(8))
-                .build()
-                .expect("http client"),
+            broker,
+            urls: RwLock::new((String::new(), String::new())),
+            account: account.to_string(),
+            http: shared_http(),
+            own: new_http(),
+            warmed: std::sync::atomic::AtomicBool::new(false),
             base,
             proxy,
             local_ip,
@@ -196,19 +384,64 @@ impl Angel {
             session: RwLock::new(None),
             renew_lock: Mutex::new(()),
             budget: Mutex::new(VecDeque::new()),
+            recent_book: Mutex::new(None),
             gates: Gates {
                 login: Gate::new(1100),
-                orders: SlidingGate::new(8, 1050),
-                book: Gate::new(1100),
-                trades: Gate::new(1100),
-                positions: Gate::new(1100),
-                holdings: Gate::new(1100),
-                rms: Gate::new(550),
-                profile: Gate::new(350),
-                quote: Gate::new(120),
+                orders: match broker {
+                    Broker::Angel => SlidingGate::new(9, 1100),
+                    Broker::Kite => SlidingGate::new(9, 1050),
+                    Broker::Kotak => SlidingGate::new(8, 1050),
+                },
+                book: gap(1100, 120),
+                trades: gap(1100, 120),
+                positions: gap(1100, 120),
+                holdings: gap(1100, 120),
+                rms: gap(550, 350),
+                profile: gap(350, 120),
+                quote: gap(120, 1050),
             },
             events,
             token_tx,
+        }
+    }
+
+    /// The connections this account sends on when it has no proxy.
+    fn client(&self) -> &reqwest::Client {
+        if self.warmed.load(std::sync::atomic::Ordering::Relaxed) {
+            &self.own
+        } else {
+            &self.http
+        }
+    }
+
+    /// Opens, or keeps open, a connection to the broker so the next order does not wait for one to be made.
+    /// It sends no account details and asks for nothing.
+    pub async fn warm(&self) {
+        let (client, proxy_base) = match &self.proxy {
+            Some(p) => match &p.client {
+                Ok(c) => (c, Some(p.base.clone())),
+                Err(_) => return,
+            },
+            None => (&self.own, None),
+        };
+        let base = match self.broker {
+            Broker::Angel => proxy_base.unwrap_or_else(|| self.base.clone()),
+            Broker::Kite => self.base.clone(),
+            // Kotak names its server at login
+            Broker::Kotak => match self.session_info().await {
+                Some(s) => s.refresh,
+                None => return,
+            },
+        };
+        if client
+            .head(base)
+            .timeout(Duration::from_secs(5))
+            .send()
+            .await
+            .is_ok()
+        {
+            self.warmed
+                .store(true, std::sync::atomic::Ordering::Relaxed);
         }
     }
 
@@ -216,19 +449,29 @@ impl Angel {
         if !self.public_ip.read().await.is_empty() {
             return;
         }
-        let got = self
-            .http
-            .get("https://api.ipify.org")
-            .timeout(Duration::from_secs(5))
-            .send()
-            .await;
-        if let Ok(r) = got {
-            if let Ok(t) = r.text().await {
-                let t = t.trim().to_string();
+        // asked once for all accounts; if it fails, the next account tries again
+        static FOUND: tokio::sync::OnceCell<String> = tokio::sync::OnceCell::const_new();
+        let got = FOUND
+            .get_or_try_init(|| async {
+                let r = self
+                    .http
+                    .get("https://api.ipify.org")
+                    .timeout(Duration::from_secs(5))
+                    .send()
+                    .await;
+                let t = match r {
+                    Ok(r) => r.text().await.unwrap_or_default().trim().to_string(),
+                    Err(_) => String::new(),
+                };
                 if t.len() < 46 && !t.is_empty() {
-                    *self.public_ip.write().await = t;
+                    Ok(t)
+                } else {
+                    Err(())
                 }
-            }
+            })
+            .await;
+        if let Ok(t) = got {
+            *self.public_ip.write().await = t.clone();
         }
     }
 
@@ -263,10 +506,31 @@ impl Angel {
         self.creds.read().await.as_ref().map(|c| c.api_key.clone())
     }
 
+    pub fn is_kite(&self) -> bool {
+        self.broker == Broker::Kite
+    }
+    pub fn is_kotak(&self) -> bool {
+        self.broker == Broker::Kotak
+    }
+
+    pub async fn api_secret(&self) -> Option<String> {
+        self.creds
+            .read()
+            .await
+            .as_ref()
+            .map(|c| c.api_secret.clone())
+            .filter(|s| !s.is_empty())
+    }
+
     pub fn emit(&self, kind: &str, body: Value) {
         let mut o = body;
         o["type"] = json!(kind);
-        let _ = self.events.send(o.to_string());
+        let mut text = o.to_string();
+        // messages are written for Angel One in one place; a Zerodha account says Zerodha
+        if self.broker != Broker::Angel && kind != "order" {
+            text = text.replace("Angel One", self.broker.name());
+        }
+        let _ = self.events.send(text);
     }
 
     // ------------------------------------------------------------------ transport
@@ -296,7 +560,11 @@ impl Angel {
                 })?;
                 (client, &p.base, p.public_ip().await)
             }
-            None => (&self.http, &self.base, self.public_ip.read().await.clone()),
+            None => (
+                self.client(),
+                &self.base,
+                self.public_ip.read().await.clone(),
+            ),
         };
         let public = if public.is_empty() {
             self.local_ip.clone()
@@ -480,6 +748,12 @@ impl Angel {
     // ------------------------------------------------------------------ login
 
     pub async fn login(&self, creds: Creds, totp_code: Option<String>) -> Result<(), AppError> {
+        if self.is_kite() {
+            return self.kite_prepare(creds).await;
+        }
+        if self.is_kotak() {
+            return self.kotak_login(creds, totp_code).await;
+        }
         if creds.api_key.trim().is_empty() {
             return Err(AppError::input(
                 "The API key is empty. Paste the key from the SmartAPI portal.",
@@ -555,6 +829,12 @@ impl Angel {
     }
 
     pub async fn logout(&self) -> Result<(), AppError> {
+        if self.is_kite() {
+            return self.kite_logout().await;
+        }
+        if self.is_kotak() {
+            return self.kotak_logout().await;
+        }
         let sess = self.session.read().await.clone();
         if let Some(sess) = sess {
             let _ = self
@@ -575,6 +855,12 @@ impl Angel {
     // ------------------------------------------------------------------ account
 
     pub async fn profile(&self) -> Result<Value, AppError> {
+        if self.is_kite() {
+            return self.kite_profile().await;
+        }
+        if self.is_kotak() {
+            return self.kotak_funds().await;
+        }
         self.gates.profile.wait().await;
         Ok(self
             .secure(
@@ -587,6 +873,12 @@ impl Angel {
     }
 
     pub async fn funds(&self) -> Result<Value, AppError> {
+        if self.is_kite() {
+            return self.kite_funds().await;
+        }
+        if self.is_kotak() {
+            return self.kotak_funds().await;
+        }
         self.gates.rms.wait().await;
         Ok(self
             .secure(
@@ -598,7 +890,34 @@ impl Angel {
             .clone())
     }
 
+    /// The order book, read at most about once a second however many watchers ask: 24 stop loss watchers must not
+    /// queue 24 reads.
+    pub async fn order_book_recent(&self) -> Result<Value, AppError> {
+        let asked = Instant::now();
+        let mut held = self.recent_book.lock().await;
+        if let Some((at, book)) = held.as_ref() {
+            if *at >= asked || at.elapsed() < Duration::from_secs(1) {
+                return Ok(book.clone());
+            }
+        }
+        let at = Instant::now();
+        let book = self.order_book().await?;
+        *held = Some((at, book.clone()));
+        Ok(book)
+    }
+
+    /// Opens up to this many connections at once, so a burst of orders does not wait for them to be made.
+    pub async fn warm_many(&self, n: usize) {
+        futures_util::future::join_all((0..n).map(|_| self.warm())).await;
+    }
+
     pub async fn order_book(&self) -> Result<Value, AppError> {
+        if self.is_kite() {
+            return self.kite_orders().await;
+        }
+        if self.is_kotak() {
+            return self.kotak_orders().await;
+        }
         self.gates.book.wait().await;
         let d = self
             .secure(
@@ -612,6 +931,12 @@ impl Angel {
     }
 
     pub async fn trade_book(&self) -> Result<Value, AppError> {
+        if self.is_kite() {
+            return self.kite_trades().await;
+        }
+        if self.is_kotak() {
+            return self.kotak_trades().await;
+        }
         self.gates.trades.wait().await;
         let d = self
             .secure(
@@ -625,6 +950,12 @@ impl Angel {
     }
 
     pub async fn positions(&self) -> Result<Value, AppError> {
+        if self.is_kite() {
+            return self.kite_positions().await;
+        }
+        if self.is_kotak() {
+            return self.kotak_positions().await;
+        }
         self.gates.positions.wait().await;
         let d = self
             .secure(
@@ -638,6 +969,12 @@ impl Angel {
     }
 
     pub async fn holdings(&self) -> Result<Value, AppError> {
+        if self.is_kite() {
+            return self.kite_holdings().await;
+        }
+        if self.is_kotak() {
+            return self.kotak_holdings().await;
+        }
         self.gates.holdings.wait().await;
         let d = self
             .secure(
@@ -656,6 +993,12 @@ impl Angel {
 
     /// GTT rules that can still fire. Angel One gives them ten at a time.
     pub async fn gtt_rules(&self) -> Result<Value, AppError> {
+        if self.is_kite() {
+            return self.kite_gtt_rules().await;
+        }
+        if self.is_kotak() {
+            return Ok(json!([])); // Kotak Neo's API has no GTT
+        }
         let mut all = vec![];
         for page in 1..=10 {
             self.gates.quote.wait().await;
@@ -678,6 +1021,12 @@ impl Angel {
     }
 
     pub async fn gtt_details(&self, id: &str) -> Result<Value, AppError> {
+        if self.is_kite() {
+            return self.kite_gtt_details(id).await;
+        }
+        if self.is_kotak() {
+            return Err(kotak::no_gtt());
+        }
         self.gates.quote.wait().await;
         Ok(self
             .secure(
@@ -691,6 +1040,12 @@ impl Angel {
 
     /// Create, change or cancel a GTT rule. `what` is createRule, modifyRule or cancelRule.
     pub async fn gtt_write(&self, what: &str, body: Value) -> Result<Value, AppError> {
+        if self.is_kite() {
+            return self.kite_gtt_write(what, body).await;
+        }
+        if self.is_kotak() {
+            return Err(kotak::no_gtt());
+        }
         self.gates.orders.wait().await;
         Ok(self
             .secure(
@@ -704,6 +1059,12 @@ impl Angel {
 
     /// Moves a position to another product, for example Intraday to Carry forward.
     pub async fn convert_position(&self, body: Value) -> Result<Value, AppError> {
+        if self.is_kite() {
+            return self.kite_convert(&body).await;
+        }
+        if self.is_kotak() {
+            return Err(kotak::no_convert());
+        }
         self.gates.orders.wait().await;
         Ok(self
             .secure(
@@ -716,6 +1077,12 @@ impl Angel {
     }
 
     pub async fn order_detail(&self, unique_id: &str) -> Result<Value, AppError> {
+        if self.is_kite() {
+            return self.kite_order_history(unique_id).await;
+        }
+        if self.is_kotak() {
+            return self.kotak_history(unique_id).await;
+        }
         if unique_id.is_empty()
             || !unique_id
                 .chars()
@@ -734,7 +1101,75 @@ impl Angel {
             .clone())
     }
 
+    /// Best bid, best ask and last price for several contracts `(exchange, token, symbol)`. Empty for a broker
+    /// that is only asked for the last price.
+    pub async fn depth(
+        &self,
+        wanted: &[(String, String, String)],
+    ) -> Result<Vec<((String, String), crate::market::Quote)>, AppError> {
+        let figure = |v: &Value| {
+            v.as_f64()
+                .or_else(|| v.as_str().and_then(|s| s.parse().ok()))
+                .unwrap_or(0.0)
+        };
+        let quote = |v: &Value, last: &str| crate::market::Quote {
+            bid: figure(&v["depth"]["buy"][0]["price"]),
+            ask: figure(&v["depth"]["sell"][0]["price"]),
+            last: figure(&v[last]),
+        };
+        let mut out = vec![];
+        if self.is_kite() {
+            let names: Vec<(String, String)> = wanted
+                .iter()
+                .map(|w| ("i".to_string(), format!("{}:{}", w.0, w.2)))
+                .collect();
+            self.gates.quote.wait().await;
+            let d = self
+                .kite(Method::GET, "/quote", &names, kite::Body::None)
+                .await?;
+            for w in wanted {
+                let row = &d[format!("{}:{}", w.0, w.2)];
+                if !row.is_null() {
+                    out.push(((w.0.clone(), w.1.clone()), quote(row, "last_price")));
+                }
+            }
+            return Ok(out);
+        }
+        if self.is_kotak() {
+            return Ok(out);
+        }
+        // Angel One takes up to 50 contracts in one request
+        for chunk in wanted.chunks(50) {
+            let mut tokens: std::collections::BTreeMap<&str, Vec<&str>> = Default::default();
+            for w in chunk {
+                tokens.entry(&w.0).or_default().push(&w.1);
+            }
+            self.gates.quote.wait().await;
+            let d = self
+                .secure(
+                    Method::POST,
+                    "/rest/secure/angelbroking/market/v1/quote",
+                    Some(json!({"mode": "FULL", "exchangeTokens": tokens})),
+                )
+                .await?["data"]
+                .clone();
+            for row in d["fetched"].as_array().into_iter().flatten() {
+                out.push((
+                    (s(row, "exchange"), s(row, "symbolToken")),
+                    quote(row, "ltp"),
+                ));
+            }
+        }
+        Ok(out)
+    }
+
     pub async fn ltp(&self, exchange: &str, symbol: &str, token: &str) -> Result<Value, AppError> {
+        if self.is_kite() {
+            return self.kite_ltp(exchange, symbol).await;
+        }
+        if self.is_kotak() {
+            return self.kotak_ltp(exchange, token).await;
+        }
         self.gates.quote.wait().await;
         let d = self
             .secure(
@@ -765,12 +1200,22 @@ impl Angel {
     /// Angel One allows 9 order calls a second, 500 a minute and 1000 an hour (place, modify and cancel together).
     /// The per second part is handled by the gate. This counts the minute and the hour so a big split order
     /// cannot silently run into a refusal halfway.
-    async fn spend(&self) -> Result<(), AppError> {
+    async fn spend(&self, protective: bool) -> Result<(), AppError> {
+        // Kite: 400 a minute and 5000 a day. Angel One: 500 a minute and 1000 an hour.
+        // Kotak Neo publishes no such counts; its own refusals are shown if there are any.
+        if self.is_kotak() {
+            return Ok(());
+        }
+        let (window, per_minute, per_window, span) = if self.is_kite() {
+            (86_400, 400, 5000, "a day")
+        } else {
+            (3600, 500, 1000, "an hour")
+        };
         let mut q = self.budget.lock().await;
         let now = std::time::Instant::now();
         while q
             .front()
-            .map(|t| now.duration_since(*t) > Duration::from_secs(3600))
+            .map(|t| now.duration_since(*t) > Duration::from_secs(window))
             .unwrap_or(false)
         {
             q.pop_front();
@@ -780,15 +1225,17 @@ impl Angel {
             .iter()
             .filter(|t| now.duration_since(**t) <= Duration::from_secs(60))
             .count();
-        if minute >= 495 || hour >= 990 {
-            let (what, used, limit, wait) = if minute >= 495 {
-                ("a minute", minute, 500, 60)
+        // New entries stop early, so there is always room left to cancel, exit and place stop losses.
+        let (spare_minute, spare_window) = if protective { (1, 2) } else { (25, 50) };
+        if minute >= per_minute - spare_minute || hour >= per_window - spare_window {
+            let (what, used, limit, wait) = if minute >= per_minute - spare_minute {
+                ("a minute", minute, per_minute, 60)
             } else {
-                ("an hour", hour, 1000, 600)
+                (span, hour, per_window, 600)
             };
             return Err(AppError::new(
                 429, "ORDER_BUDGET", "Order limit reached",
-                format!("Angel One allows {limit} order requests {what} (placing, modifying and cancelling together). {used} were used already."),
+                format!("{} allows {limit} order requests {what} (placing, modifying and cancelling together). {used} were used already.", self.broker.name()),
                 &format!("Wait about {wait} seconds. Splitting big orders and cancelling use up this allowance quickly."),
             ));
         }
@@ -796,16 +1243,71 @@ impl Angel {
         Ok(())
     }
 
+    /// Sends one order. When no usable answer comes back, the order book is searched for it. It is never sent twice.
     pub async fn place(&self, input: &Value) -> Result<Value, AppError> {
-        let body = build_place(input)?;
-        self.spend().await?;
-        self.gates.orders.wait().await;
+        let mut body = build_place(input)?;
+        let tag = unique_tag(&s(&body, "ordertag"));
+        if let Some(t) = &tag {
+            body["ordertag"] = json!(t);
+        }
+        let lost = match self.send_order(input, &body).await {
+            Ok(d) if !s(&d, "orderid").is_empty() => return Ok(d),
+            Ok(_) => AppError::new(
+                502,
+                "BAD_REPLY",
+                "No order number came back",
+                "The order may or may not have reached the exchange.",
+                "Do not send the order again yet. Open the Orders tab and check whether it is there first.",
+            ),
+            Err(e) if e.may_have_gone() => e,
+            Err(e) => return Err(e),
+        };
+        let Some(tag) = tag else { return Err(lost) };
+        match self.find_order(&tag, &body).await {
+            Some(found) => Ok(found),
+            None => Err(lost),
+        }
+    }
+
+    /// Looks twice, because a new order can take a moment to show in the book. Finding nothing proves nothing,
+    /// so the caller keeps its "may or may not have gone" answer.
+    async fn find_order(&self, tag: &str, sent: &Value) -> Option<Value> {
+        for wait in [500, 2000] {
+            tokio::time::sleep(Duration::from_millis(wait)).await;
+            let Ok(book) = self.order_book().await else {
+                continue;
+            };
+            if let Some(o) = order_with_tag(&book, tag, sent) {
+                let id = s(o, "orderid");
+                self.emit(
+                    "log",
+                    json!({"level":"info","text": format!("The broker's reply was lost. Order {id} was found in the order book, so it was not sent again.")}),
+                );
+                return Some(json!({"orderid": id, "uniqueorderid": s(o, "uniqueorderid")}));
+            }
+        }
+        None
+    }
+
+    async fn send_order(&self, input: &Value, body: &Value) -> Result<Value, AppError> {
+        if self.is_kite() {
+            return self.kite_place(body, input["amo"] == true).await;
+        }
+        if self.is_kotak() {
+            return self.kotak_place(body, input["amo"] == true).await;
+        }
+        self.spend(is_protective(body)).await?;
+        if is_protective(body) {
+            self.gates.orders.wait_first().await;
+        } else {
+            self.gates.orders.wait().await;
+        }
         let t0 = std::time::Instant::now();
         let v = self
             .secure(
                 Method::POST,
                 "/rest/secure/angelbroking/order/v1/placeOrder",
-                Some(body),
+                Some(body.clone()),
             )
             .await?;
         let mut d = v["data"].clone();
@@ -817,12 +1319,20 @@ impl Angel {
 
     pub async fn modify(&self, input: &Value) -> Result<Value, AppError> {
         let mut body = build_modify(input)?;
+        if self.is_kite() {
+            body["variety"] = input["variety"].clone(); // Kite's own names, which build_modify does not keep
+            return self.kite_modify(&body).await;
+        }
+        if self.is_kotak() {
+            body["variety"] = input["variety"].clone();
+            return self.kotak_modify(&body).await;
+        }
         let first = s(&body, "variety");
         let mut first_err: Option<AppError> = None;
         for v in variety_tries(&first) {
             body["variety"] = json!(v);
-            self.spend().await?;
-            self.gates.orders.wait().await;
+            self.spend(true).await?;
+            self.gates.orders.wait_first().await;
             match self
                 .secure(
                     Method::POST,
@@ -847,6 +1357,12 @@ impl Angel {
     }
 
     pub async fn cancel(&self, variety: &str, orderid: &str) -> Result<Value, AppError> {
+        if self.is_kite() {
+            return self.kite_cancel(variety, orderid).await;
+        }
+        if self.is_kotak() {
+            return self.kotak_cancel(variety, orderid).await;
+        }
         // Use exactly the variety the order book reports (NORMAL, STOPLOSS, AMO, ROBO...).
         let variety = variety.trim().to_uppercase();
         let variety = if variety.is_empty() {
@@ -864,8 +1380,8 @@ impl Angel {
         // with its generic order-system error, the other valid varieties are tried before giving up.
         let mut first_err: Option<AppError> = None;
         for v in variety_tries(&variety) {
-            self.spend().await?;
-            self.gates.orders.wait().await;
+            self.spend(true).await?;
+            self.gates.orders.wait_first().await;
             match self
                 .secure(
                     Method::POST,
@@ -908,8 +1424,9 @@ fn tried(mut e: AppError) -> AppError {
 
 // ---------------------------------------------------------------------- order validation
 
-const EXCHANGES: [&str; 5] = ["NSE", "BSE", "NFO", "MCX", "BFO"];
-const PRODUCTS: [&str; 4] = ["DELIVERY", "CARRYFORWARD", "MARGIN", "INTRADAY"];
+// CDS and BCD (currency) are offered for Zerodha only: the Angel One instrument list leaves them out.
+const EXCHANGES: [&str; 8] = ["NSE", "BSE", "NFO", "MCX", "BFO", "CDS", "BCD", "NCO"];
+const PRODUCTS: [&str; 5] = ["DELIVERY", "CARRYFORWARD", "MARGIN", "INTRADAY", "BO"];
 const ORDER_TYPES: [&str; 4] = ["MARKET", "LIMIT", "STOPLOSS_LIMIT", "STOPLOSS_MARKET"];
 
 fn pick<'a>(v: &Value, k: &str, allowed: &[&'a str], what: &str) -> Result<&'a str, AppError> {
@@ -1029,6 +1546,28 @@ pub fn build_place(v: &Value) -> Result<Value, AppError> {
     if s(v, "scripconsent").eq_ignore_ascii_case("yes") {
         o["scripconsent"] = json!("yes");
     }
+    // Angel One's bracket order: a limit entry that carries its own target and stop loss, each in points from the
+    // price. (The documents name the fields only; points is what Angel One's forum answer shows.)
+    if product == "BO" {
+        if ordertype != "LIMIT" || duration != "DAY" {
+            return Err(AppError::input(
+                "A bracket order is a limit order, valid for the day.",
+            ));
+        }
+        let target = num(v, "squareoff").unwrap_or(0.0);
+        let stop = num(v, "stoploss").unwrap_or(0.0);
+        if target <= 0.0 || stop <= 0.0 {
+            return Err(AppError::input(
+                "A bracket order needs a target and a stop loss, each in points from your price.",
+            ));
+        }
+        if (side == "BUY" && stop >= price) || (side == "SELL" && target >= price) {
+            return Err(AppError::input("Those points would put an exit at or below zero. They are a distance from your price, not a price."));
+        }
+        o["variety"] = json!("ROBO");
+        o["squareoff"] = json!(price_str(target));
+        o["stoploss"] = json!(price_str(stop));
+    }
     Ok(o)
 }
 
@@ -1080,6 +1619,58 @@ pub fn build_modify(v: &Value) -> Result<Value, AppError> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_bracket_order_carries_its_target_and_stop_loss_in_points() {
+        let mut o = json!({"exchange":"NSE","tradingsymbol":"X","symboltoken":"1","transactiontype":"BUY","ordertype":"LIMIT",
+            "producttype":"BO","duration":"DAY","quantity":1,"price":"152.30","squareoff":"20","stoploss":"10"});
+        let b = build_place(&o).unwrap();
+        assert_eq!(
+            (
+                b["variety"].as_str(),
+                b["squareoff"].as_str(),
+                b["stoploss"].as_str()
+            ),
+            (Some("ROBO"), Some("20.00"), Some("10.00"))
+        );
+        o["stoploss"] = json!("0");
+        assert!(build_place(&o).is_err());
+        o["stoploss"] = json!("200");
+        assert!(build_place(&o).is_err());
+        o["stoploss"] = json!("10");
+        o["ordertype"] = json!("MARKET");
+        assert!(build_place(&o).is_err());
+    }
+
+    #[tokio::test]
+    async fn a_stop_loss_takes_the_next_free_place_ahead_of_waiting_entries() {
+        let gate = std::sync::Arc::new(SlidingGate::new(2, 100));
+        gate.wait().await;
+        gate.wait().await;
+        let order = std::sync::Arc::new(std::sync::Mutex::new(vec![]));
+        let run = |name: &'static str, first: bool| {
+            let (gate, order) = (gate.clone(), order.clone());
+            tokio::spawn(async move {
+                if first {
+                    gate.wait_first().await
+                } else {
+                    gate.wait().await
+                }
+                order.lock().unwrap().push(name);
+            })
+        };
+        let entries = [
+            run("entry", false),
+            run("entry", false),
+            run("entry", false),
+        ];
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        run("stop", true).await.unwrap();
+        for e in entries {
+            e.await.unwrap();
+        }
+        assert_eq!(order.lock().unwrap()[0], "stop");
+    }
+
     fn base() -> Value {
         json!({"exchange":"NFO","transactiontype":"SELL","ordertype":"LIMIT","producttype":"CARRYFORWARD",
                "duration":"DAY","tradingsymbol":"NIFTY30DEC2526000CE","symboltoken":"12345","quantity":"75","price":"120.5"})
@@ -1129,6 +1720,91 @@ mod tests {
         let v = json!({"orderid":"1","exchange":"NFO","ordertype":"LIMIT","producttype":"INTRADAY","duration":"DAY",
                        "quantity":"65","price":"100","variety":"AMO"});
         assert_eq!(build_modify(&v).unwrap()["variety"], "AMO");
+    }
+
+    /// A pretend broker whose answer to an order is unreadable. With `arrived`, the order is in its book anyway.
+    async fn lost_reply(arrived: bool, tag: &str) -> (Result<Value, AppError>, usize, usize) {
+        use axum::routing::{get, post};
+        use std::sync::{Arc, Mutex as Std};
+        let got: Arc<Std<Vec<Value>>> = Default::default();
+        let reads: Arc<Std<usize>> = Default::default();
+        let (g, g2, r) = (got.clone(), got.clone(), reads.clone());
+        let app = axum::Router::new()
+            .route(
+                "/rest/secure/angelbroking/order/v1/placeOrder",
+                post(move |axum::Json(b): axum::Json<Value>| async move {
+                    g.lock().unwrap().push(b);
+                    "gateway hiccup"
+                }),
+            )
+            .route(
+                "/rest/secure/angelbroking/order/v1/getOrderBook",
+                get(move || async move {
+                    *r.lock().unwrap() += 1;
+                    let mut rows = g2.lock().unwrap().clone();
+                    for o in &mut rows {
+                        o["orderid"] = json!("A1");
+                    }
+                    if !arrived {
+                        rows.clear();
+                    }
+                    axum::Json(json!({"status": true, "data": rows}))
+                }),
+            );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let angel = Angel::pretend(address).await;
+        let mut order = base();
+        order["ordertag"] = json!(tag);
+        let result = angel.place(&order).await;
+        let sent = got.lock().unwrap().len();
+        let looked = *reads.lock().unwrap();
+        (result, sent, looked)
+    }
+
+    #[tokio::test]
+    async fn a_lost_reply_is_found_in_the_book_and_not_sent_again() {
+        for tag in ["", "sl", "exit"] {
+            let (result, sent, _) = lost_reply(true, tag).await;
+            assert_eq!(result.unwrap()["orderid"], "A1");
+            assert_eq!(sent, 1);
+        }
+    }
+
+    #[tokio::test]
+    async fn an_order_not_in_the_book_stays_unsure() {
+        let (result, sent, looked) = lost_reply(false, "").await;
+        assert!(result.unwrap_err().may_have_gone());
+        assert_eq!((sent, looked), (1, 2));
+    }
+
+    #[tokio::test]
+    async fn a_typed_tag_is_left_alone_and_not_searched_for() {
+        let (result, sent, looked) = lost_reply(true, "mytag").await;
+        assert!(result.unwrap_err().may_have_gone());
+        assert_eq!((sent, looked), (1, 0));
+    }
+
+    #[test]
+    fn tags_are_unique_and_fit_every_broker() {
+        let (a, b) = (unique_tag("exit").unwrap(), unique_tag("exit").unwrap());
+        assert_ne!(a, b);
+        assert!(a.len() < 20 && a.chars().all(|c| c.is_ascii_alphanumeric()));
+    }
+
+    #[tokio::test]
+    async fn a_used_up_allowance_still_lets_exits_and_stop_losses_go() {
+        let angel = Angel::pretend(String::new()).await;
+        for _ in 0..480 {
+            angel
+                .budget
+                .lock()
+                .await
+                .push_back(std::time::Instant::now());
+        }
+        assert!(angel.spend(false).await.is_err());
+        assert!(angel.spend(true).await.is_ok());
     }
 
     #[test]

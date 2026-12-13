@@ -1,7 +1,7 @@
 // Limits you set on yourself, checked before an order leaves the ticket or the basket: the most lots in one order,
 // and no new orders once the day's loss limit has been reached. Exit, stop loss and cancel are never blocked.
 // They guard this browser only; the Angel One app is not affected.
-import { useSyncExternalStore } from "react";
+import { fromStore } from "./ext";
 import { getAccount } from "./api";
 import { getDay } from "./day";
 
@@ -14,7 +14,7 @@ let state = load();
 const subs = new Set<() => void>();
 window.addEventListener("storage", (e) => { if (e.key === KEY) { state = load(); subs.forEach((f) => f()); } });
 
-export const useGuards = () => useSyncExternalStore((f) => { subs.add(f); return () => { subs.delete(f); }; }, () => state);
+export const useGuards = () => fromStore((f) => { subs.add(f); return () => subs.delete(f); }, () => state);
 export const setGuards = (p: Partial<Guards>) => { state = { ...state, ...p }; localStorage.setItem(KEY, JSON.stringify(state)); subs.forEach((f) => f()); };
 
 /** Why an order of this many lots may not be sent, or null when it may. */

@@ -1,7 +1,7 @@
 # Executor
 
 A local order execution desk for the [Angel One SmartAPI](https://smartapi.angelone.in/docs). A Rust server talks to
-Angel One and a React page gives you the order ticket, order book, positions and live P&L.
+Angel One and a SolidJS page gives you the order ticket, order book, positions and live P&L.
 
 > **Not affiliated with Angel One.** This software places real orders with real money. Read
 > [SECURITY.md](SECURITY.md), test with one lot first, and use it at your own risk. Nothing here is financial advice.
@@ -30,7 +30,7 @@ Angel One and a React page gives you the order ticket, order book, positions and
 ## Architecture
 
 ```
- Browser (React + Vite)  <---- HTTP / WebSocket ---->  Executor (Rust, axum)  <---->  Angel One
+ Browser (Solid + Vite)  <---- HTTP / WebSocket ---->  Executor (Rust, axum)  <---->  Angel One
    order ticket, book,                                  /api/*  and  /live             REST  (orders, funds, book)
    positions, checks                                    risk checker, SL watcher       WS    order updates
                                                         rate limits, order slicing     WS    market data (LTP)
@@ -66,7 +66,50 @@ the dev URL to get fake data for checking screens; demo code is never part of a 
 | `ANGEL_PROXY_IP` | The registered address, to warn when the proxy uses another one |
 | `ANGEL_PROXY_ALL`, `ANGEL_PROXY_BASE` | `1` sends every call through the proxy; Angel One address used through it (default `apiconnect-v2`) |
 
+## Zerodha (Kite Connect)
+
+Executor also trades Zerodha accounts through [Kite Connect v3](https://kite.trade/docs/connect/v3/).
+
+1. On [kite.trade](https://kite.trade) create an app. Set its redirect URL to `http://127.0.0.1:8787/kite/callback`.
+2. Add the account on the **Accounts** page (Broker: Zerodha) with the API key, API secret and your user ID. Or make it
+   the main account in `.env`: `BROKER=kite`, `KITE_API_KEY`, `KITE_API_SECRET`, `KITE_USER_ID`.
+3. Press **Log in**. You sign in on Zerodha's own page and come back. Zerodha ends the login at 6 AM, so this is once a
+   day; it cannot log in by itself. If the redirect cannot reach Executor, paste the redirected address into the login box.
+
+Orders, stop losses that follow fills, positions, holdings, funds, GTT, live prices, the checker and the 3:25 PM warning
+work as they do for Angel One. A **Kite** page adds order varieties (AMO, iceberg, cover, auction, TTL, MTF), Zerodha
+alerts (including alerts that place orders), full quotes, price history, holdings authorisation and auctions, basket
+margin and charges, the order trail, and mutual funds (read only, as Kite allows). Order postbacks are accepted at
+`/kite/postback` when the app has a public address for this server. The offsite-order buttons (Publisher) are not used.
+
+An order sent to Angel One and Zerodha accounts together is renamed to each broker's symbol. Freeze quantities are read
+from the Angel One instrument list, which Kite does not provide.
+
+The day's login token is kept in `data/`, which is in `.gitignore`.
+
+## Kotak Neo
+
+Executor also trades Kotak Neo accounts through the [Kotak Neo Trade API](https://github.com/Kotak-Neo/Kotak-Neo/tree/main/docs).
+
+1. In the Neo app: **More, Trade API**. Create an app, copy its **access token**, add your **static IP**, and register
+   TOTP.
+2. Add the account on the **Accounts** page (Broker: Kotak Neo) with the access token, mobile number, client code (UCC),
+   MPIN and, so it logs in by itself, the TOTP secret. Or make it the main account in `.env`: `BROKER=kotak`,
+   `KOTAK_ACCESS_TOKEN`, `KOTAK_MOBILE`, `KOTAK_UCC`, `KOTAK_MPIN`, `KOTAK_TOTP_SECRET`.
+
+Orders (with AMO), stop losses that follow fills, positions, holdings, funds, margin, live prices, order updates, the
+checker and the 3:25 PM warning work as they do for Angel One. A **Kotak** page adds full quotes with depth, candles,
+the option chain and the order trail.
+
+Kotak's API has **no GTT** and **no position conversion**, so those are not offered for a Kotak account; bracket and
+cover orders were withdrawn from it on 1 April 2026. Profit on a position carried from an earlier day is counted from
+the previous close, which is what Kotak sends.
+
 ## Several accounts
+
+Tested with 5,000 made-up accounts on one computer against a pretend broker: about 600 MB of memory, one order to
+all of them in about 1.3 seconds. A real broker will be slower and limits how many logins and requests one address
+may make, and every API key is tied to a static IP. Trading for other people needs SEBI and broker approval.
 
 Add every Angel One account on the **Accounts** page: name, client code, PIN, SmartAPI key, an optional TOTP secret (so it
 logs in by itself) and an optional **proxy of its own**. Angel One ties an API key to one registered static IP, so each
@@ -98,7 +141,7 @@ src/                 Rust server
   scrips.rs          instrument master: search, lot size, freeze quantity, order slicing
   errors.rs          every error turned into plain language
   totp.rs            6 digit TOTP
-web/                 React + Vite + Tailwind page (see web/DESIGN.md)
+web/                 SolidJS + Vite + Tailwind page (see web/DESIGN.md)
 deploy/windows/      files shipped with the VPS package (start, update, autostart)
 scripts/             make-package.ps1 (VPS package), run.bat (dev)
 docs/                architecture, deployment, local API
@@ -121,8 +164,8 @@ been verified in this repository's CI**; try everything with one lot first. Thin
 
 - Stop losses are always stop loss **limit** orders. A fast move can jump past the limit and leave the order unfilled;
   that is the trade-off of choosing a limit. The gap setting controls it.
-- The stop loss watcher lives in the server's memory. If the server restarts between the entry and the fill, no stop
-  loss is placed; the checker will flag the unprotected position.
+- The stop loss watcher is saved in `data/watches/` and picks up again after a restart, once the account is logged in.
+  While the server is off, nothing places a stop loss.
 - GTT orders are not implemented: the API only allows them for cash delivery and margin products.
 - Angel One's session ends at midnight; with the TOTP secret saved, the server logs in again by itself.
 

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { createEffect, createMemo, createSignal, Show, untrack } from "solid-js";
 import { useApp } from "../store";
 import { useShown } from "../screen";
 import { useAccounts, useBook } from "../hooks";
@@ -13,40 +13,43 @@ import { Empty } from "../components/ui";
 const PAGE = "page mx-auto flex h-full max-w-[2000px] p-1.5";
 
 export default function PositionsPage() {
-  const accounts = useAccounts().data ?? [];
-  return useMulti().all && accounts.length > 1 ? <Several /> : <One />;
+  const accounts = useAccounts();
+  const multi = useMulti();
+  return <Show when={multi().all && (accounts.data?.length ?? 0) > 1} fallback={<One />}><Several /></Show>;
 }
 
 function One() {
-  const { loggedIn, fail } = useApp();
+  const app = useApp();
   const q = useBook();
-  useEffect(() => { if (q.error) fail(q.error); }, [q.error]); // eslint-disable-line
-  const positions = q.data?.positions ?? [];
+  createEffect(() => { const e = q.error; if (e) untrack(() => app.fail(e)); });
+  const positions = createMemo(() => q.data?.positions ?? []);
   const acts = useOrderActions(positions);
   return (
-    <div className={`${PAGE} flex-col`}>
-      {q.isLoading ? <Empty>Loading...</Empty> :
-        <PositionPanel id="positions" fill lead={<ScopeSwitch />} positions={positions} loggedIn={loggedIn} on={acts.positions} onExitAll={acts.askExitAll} />}
-      {acts.dialogs}
+    <div class={`${PAGE} flex-col`}>
+      <Show when={!q.isLoading} fallback={<Empty>Loading...</Empty>}>
+        <PositionPanel id="positions" fill lead={<ScopeSwitch />} positions={positions()} loggedIn={app.loggedIn} on={acts.positions} onExitAll={acts.askExitAll} />
+      </Show>
+      <acts.Dialogs />
     </div>
   );
 }
 
 function Several() {
   const shown = useShown();
-  const accounts = useAccounts().data ?? [];
+  const accountsQ = useAccounts();
+  const accounts = createMemo(() => accountsQ.data ?? []);
   const all = useAllBooks(accounts, shown);
-  const acts = useOrderActions(all.positions);
-  const [bulk, setBulk] = useState(false);
+  const acts = useOrderActions(() => all.positions);
+  const [bulk, setBulk] = createSignal(false);
   return (
-    <div className={`${PAGE} gap-1.5`}>
-      <AccountRail accounts={accounts} chosen={all.chosen} state={all.state} every={all.every} show="positions" />
-      <div className="flex min-w-0 flex-1 flex-col">
+    <div class={`${PAGE} gap-1.5`}>
+      <AccountRail accounts={accounts()} chosen={all.chosen} state={all.state} every={all.every} show="positions" />
+      <div class="flex min-w-0 flex-1 flex-col">
         <PositionPanel id="positions-all" fill lead={<ScopeSwitch />} multi={{ money: all.money, accounts: all.chosen.length }} positions={all.positions} loggedIn={all.chosen.length > 0}
           on={acts.positions} onExitAll={() => setBulk(true)} />
       </div>
-      {acts.dialogs}
-      {bulk && <BulkDialog kind="exit" accounts={all.chosen} state={all.state} onClose={() => setBulk(false)} />}
+      <acts.Dialogs />
+      <Show when={bulk()}><BulkDialog kind="exit" accounts={all.chosen} state={all.state} onClose={() => setBulk(false)} /></Show>
     </div>
   );
 }

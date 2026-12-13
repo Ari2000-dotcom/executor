@@ -1,19 +1,17 @@
 // One screen of the app, kept built and laid out while another is showing, so that switching is only a repaint.
 // A screen that is not showing stops listening for new figures; it catches up just after it comes back.
-import { createContext, useContext, useDeferredValue, type ReactNode } from "react";
+import { createContext, useContext, type Accessor, type JSX } from "solid-js";
 
-const Shown = createContext(true);
+const Shown = createContext<Accessor<boolean>>(() => true);
 /** Is the screen this is on the one being looked at? True outside any screen. */
 export const useShown = () => useContext(Shown);
 /** For code that is handed an element: is it really on the screen? */
 export const onScreen = (el: HTMLElement | null | undefined) => !!el?.offsetParent && !el.closest(".screen.off");
 
-export function Screen({ on, className = "", children }: { on: boolean; className?: string; children: ReactNode }) {
-  // the screen appears at once; catching up on figures follows without holding it back
-  const live = useDeferredValue(on);
+export function Screen(props: { on: boolean; class?: string; children: JSX.Element }) {
   return (
-    <div className={`screen ${on ? "" : "off"} ${className}`} inert={!on}>
-      <Shown.Provider value={live}>{children}</Shown.Provider>
+    <div class={`screen ${props.on ? "" : "off"} ${props.class ?? ""}`} inert={!props.on}>
+      <Shown.Provider value={() => props.on}>{props.children}</Shown.Provider>
     </div>
   );
 }

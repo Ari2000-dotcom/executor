@@ -1,6 +1,8 @@
 // One line for a font choice, however many fonts there are. Each name is written in its own font.
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
-import { Check, ChevronDown } from "lucide-react";
+import { createEffect, createSignal, For, Show } from "solid-js";
+import Check from "lucide-solid/icons/check";
+import ChevronDown from "lucide-solid/icons/chevron-down";
+import { useOutside } from "../overlay";
 
 type Props = {
   title: string;
@@ -12,61 +14,64 @@ type Props = {
   onPick: (id: string) => void;
 };
 
-export default function FontSelect({ title, value, options, attr, sample, onPick }: Props) {
-  const [open, setOpen] = useState(false);
-  const box = useRef<HTMLDivElement>(null);
-  const family = attr === "data-font" ? "var(--font-ui)" : "var(--font-num)";
-  const face = (id: string) => ({ [attr]: id });
+export default function FontSelect(props: Props) {
+  const [open, setOpen] = createSignal(false);
+  let box!: HTMLDivElement;
+  const family = () => (props.attr === "data-font" ? "var(--font-ui)" : "var(--font-num)");
+  const face = (id: string) => (props.attr === "data-font" ? { "data-font": id } : { "data-digits": id });
 
-  useEffect(() => {
-    if (!open) return;
-    box.current?.querySelector('[role="listbox"]')?.scrollIntoView({ block: "nearest" });
-    box.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus();
-    const down = (e: MouseEvent) => { if (!box.current?.contains(e.target as Node)) setOpen(false); };
-    document.addEventListener("mousedown", down);
-    return () => document.removeEventListener("mousedown", down);
-  }, [open]);
+  useOutside(open, () => [box], () => setOpen(false));
+  createEffect(() => {
+    if (!open()) return;
+    queueMicrotask(() => {
+      box.querySelector('[role="listbox"]')?.scrollIntoView({ block: "nearest" });
+      box.querySelector<HTMLElement>('[aria-selected="true"]')?.focus();
+    });
+  });
 
-  const shut = () => { setOpen(false); box.current?.querySelector<HTMLElement>(".font-pick")?.focus(); };
+  const shut = () => { setOpen(false); box.querySelector<HTMLElement>(".font-pick")?.focus(); };
   const keys = (e: KeyboardEvent) => {
-    if (!open) return;
+    if (!open()) return;
     // Escape shuts the list only, not the whole Appearance panel
-    if (e.key === "Escape") { e.stopPropagation(); shut(); }
+    if (e.key === "Escape") { e.stopImmediatePropagation(); e.stopPropagation(); shut(); }
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
-      const rows = [...box.current!.querySelectorAll<HTMLElement>('[role="option"]')];
+      const rows = [...box.querySelectorAll<HTMLElement>('[role="option"]')];
       const at = rows.indexOf(document.activeElement as HTMLElement);
       rows[(at + (e.key === "ArrowDown" ? 1 : -1) + rows.length) % rows.length]?.focus();
     }
   };
-  const label = options.find(([id]) => id === value)?.[1] ?? value;
+  const label = () => props.options.find(([id]) => id === props.value)?.[1] ?? props.value;
 
   return (
     <section>
-      <h3 className="label">{title}</h3>
-      <div className="relative" ref={box} onKeyDown={keys}>
-        <button type="button" className="font-pick" aria-haspopup="listbox" aria-expanded={open} aria-label={`${title}: ${label}`} onClick={() => setOpen((o) => !o)}>
-          <span {...face(value)} className="flex min-w-0 flex-1 items-baseline gap-2.5" style={{ fontFamily: family }}>
-            <span className="truncate text-[13px] font-medium text-bright">{label}</span>
-            <span className="truncate text-[12px] text-muted">{sample}</span>
+      <h3 class="label">{props.title}</h3>
+      {/* bound to the element itself, so Escape is caught before the window hears it */}
+      <div class="relative" ref={box} on:keydown={keys}>
+        <button type="button" class="font-pick" aria-haspopup="listbox" aria-expanded={open()} aria-label={`${props.title}: ${label()}`} onClick={() => setOpen((o) => !o)}>
+          <span {...face(props.value)} class="flex min-w-0 flex-1 items-baseline gap-2.5" style={{ "font-family": family() }}>
+            <span class="truncate text-[13px] font-medium text-bright">{label()}</span>
+            <span class="truncate text-[12px] text-muted">{props.sample}</span>
           </span>
-          <ChevronDown size={14} aria-hidden className={`shrink-0 text-muted transition-transform ${open ? "rotate-180" : ""}`} />
+          <ChevronDown size={14} class={`shrink-0 text-muted transition-transform ${open() ? "rotate-180" : ""}`} />
         </button>
-        {open && (
-          <ul role="listbox" aria-label={title} className="pop panel font-list">
-            {options.map(([id, name]) => (
-              <li key={id}>
-                <button type="button" role="option" aria-selected={id === value} onClick={() => { onPick(id); shut(); }}>
-                  <span {...face(id)} className="flex min-w-0 flex-1 items-baseline gap-2.5" style={{ fontFamily: family }}>
-                    <span className="w-[116px] shrink-0 truncate text-[13px] text-bright">{name}</span>
-                    <span className="truncate text-[12px] text-muted">{sample}</span>
-                  </span>
-                  {id === value && <Check size={13} aria-hidden className="shrink-0 text-buy" />}
-                </button>
-              </li>
-            ))}
+        <Show when={open()}>
+          <ul role="listbox" aria-label={props.title} class="pop panel font-list">
+            <For each={props.options}>
+              {([id, name]) => (
+                <li>
+                  <button type="button" role="option" aria-selected={id === props.value} onClick={() => { props.onPick(id); shut(); }}>
+                    <span {...face(id)} class="flex min-w-0 flex-1 items-baseline gap-2.5" style={{ "font-family": family() }}>
+                      <span class="w-[116px] shrink-0 truncate text-[13px] text-bright">{name}</span>
+                      <span class="truncate text-[12px] text-muted">{props.sample}</span>
+                    </span>
+                    <Show when={id === props.value}><Check size={13} class="shrink-0 text-buy" /></Show>
+                  </button>
+                </li>
+              )}
+            </For>
           </ul>
-        )}
+        </Show>
       </div>
     </section>
   );

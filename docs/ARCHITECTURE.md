@@ -11,7 +11,9 @@
 | `scrips.rs` | Downloads the instrument master daily, indexes by token and symbol, search, `max_per_order` and `slice_qty` |
 | `errors.rs` | Maps broker error codes and network failures to title, message, hint and the broker's own text |
 | `main.rs` | axum routes, order placement, stop loss watcher, exit and trim logic |
-| `web/` | React page. Talks only to the local server |
+| `src/kite.rs` | Zerodha Kite Connect: the same client, with replies translated into Angel One's shape |
+| `src/kotak.rs` | Kotak Neo Trade API, translated the same way |
+| `web/` | SolidJS page. Talks only to the local server |
 
 Everything the page needs arrives as JSON over `/api/*`, and everything live arrives over one WebSocket (`/live`) as events:
 `log`, `order`, `ticks`, `ws`, `feedws`, `session`, `notice`.
@@ -27,6 +29,8 @@ Everything the page needs arrives as JSON over `/api/*`, and everything live arr
    backup (2 s, then 5 s) in case the WebSocket drops.
 5. If the exchange later rejects the stop loss (AB03), the watcher raises an alert: the position is unprotected.
 6. The watcher stays 90 s after everything is done to catch late rejections.
+7. A clearly refused stop loss is retried (1, 3, 8 s). Each watcher is one file in `data/watches/`, written before its
+   order is sent, so a restart resumes it and never sends the same units twice.
 
 Nothing is placed before a fill: a stop loss with no position would open a new one.
 
@@ -50,6 +54,8 @@ rejections. Rules are in `src/risk.rs` with one test each.
 
 ## Failure behaviour
 
+- An order with no usable reply is looked for in the order book by its unique tag (twice). Found: it is reported as sent.
+  Not found: it stays "may or may not have gone". It is never sent again.
 - Network or broker errors surface as an `AppError`; the page shows title, what happened, what to do, and the broker's text.
 - If a split order fails part way, the response reports how many units were **not** sent.
 - A cancel or modify that Angel One refuses with its generic order-system error is retried with the other valid varieties

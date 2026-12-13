@@ -92,3 +92,8 @@ input[type="checkbox"]:indeterminate { background-image: url("data:image/svg+xml
 [role="dialog"] > .panel-head { background: var(--raised) !important; }
 [role="dialog"] > .panel-head.tone-buy { box-shadow: inset 0 2px 0 var(--buy); }
 [role="dialog"] > .panel-head.tone-sell { box-shadow: inset 0 2px 0 var(--sell); }
+
+/* with a narrow panel the buttons drop to a second line: a tab is never cut off */
+.pane-strip { flex-wrap: wrap; }
+.pane-strip > .pane-tabs { min-width: max-content; }
+.pane-strip > .pane-tab, .pane-tabs > .pane-tab { min-height: 30px; }

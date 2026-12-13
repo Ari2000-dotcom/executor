@@ -7,18 +7,24 @@
 
 mod accounts;
 mod angel;
+mod basket;
 mod errors;
 mod feed;
 mod gtt;
 mod hub;
+mod margin;
+mod market;
+mod money;
 mod oco;
 mod orderws;
 mod proxy;
 mod risk;
+mod screener;
 mod scrips;
 mod totp;
+mod watches;
 
-use angel::{Angel, Creds};
+use angel::{kite, Angel, Broker, Creds};
 use axum::{
     extract::{
         ws::{Message, WebSocket, WebSocketUpgrade},
@@ -49,6 +55,15 @@ struct App {
     ws_up: Arc<AtomicBool>,
     feed: Arc<feed::FeedState>,
     recent: Mutex<Vec<(Instant, String)>>,
+    /// how this account wants market orders sent, and the prices just read
+    market: market::Market,
+    /// what the stop loss screener last saw on this account
+    screen: screener::Watched,
+    /// this account's funds as of the last order update
+    money: money::Money,
+    /// held while a basket is being sent, so two cannot run into each other. Inside: the basket whose margin was
+    /// checked ahead of Send, and when
+    basket: Arc<tokio::sync::Mutex<Option<(Instant, String)>>>,
     scrips: Arc<RwLock<Arc<Vec<scrips::Instr>>>>,
     index: Arc<RwLock<Arc<scrips::Index>>>,
     scrip_note: Arc<RwLock<String>>,
@@ -208,6 +223,7 @@ async fn session(State(a): State<Arc<App>>) -> R {
     let s = a.angel.session_info().await;
     ok(json!({
         "loggedIn": s.is_some(),
+        "broker": a.angel.broker.id(),
         "client": s.as_ref().map(|s| s.client.clone()),
         "since": s.as_ref().map(|s| s.since.format("%d %b %H:%M").to_string()),
         "wsConnected": a.ws_up.load(Ordering::Relaxed),
@@ -217,6 +233,8 @@ async fn session(State(a): State<Arc<App>>) -> R {
             "apiKey": a.cfg.api_key,
             "client": a.cfg.client,
             "pin": !a.cfg.pin.is_empty(),
+            "apiSecret": !a.cfg.api_secret.is_empty(),
+            "mobile": a.cfg.mobile,
             "totpAuto": !a.cfg.totp_secret.is_empty(),
         },
         "publicIp": a.angel.public_ip.read().await.clone(),
@@ -240,6 +258,10 @@ struct LoginBody {
     pin: String,
     #[serde(default)]
     totp: String,
+    #[serde(default)]
+    api_secret: String,
+    #[serde(default)]
+    mobile: String,
 }
 
 async fn login(State(a): State<Arc<App>>, Json(b): Json<LoginBody>) -> R {
@@ -255,14 +277,21 @@ async fn login(State(a): State<Arc<App>>, Json(b): Json<LoginBody>) -> R {
         api_key: pick(&b.api_key, &a.cfg.api_key),
         client: pick(&b.client, &a.cfg.client).to_uppercase(),
         pin: pick(&b.pin, &a.cfg.pin),
+        api_secret: pick(&b.api_secret, &a.cfg.api_secret),
+        mobile: pick(&b.mobile, &a.cfg.mobile),
         totp_secret: if secret.is_empty() {
             None
         } else {
             Some(secret)
         },
     };
+    if a.angel.is_kite() {
+        // Zerodha signs the person in on its own page; this only remembers which key that login is for
+        a.angel.kite_prepare(creds).await?;
+        return ok(json!({"loggedIn": false, "loginUrl": format!("/kite/login?account={}", a.id)}));
+    }
     a.angel.login(creds, Some(b.totp)).await?;
-    log(&a, "ok", "Logged in to Angel One.".into());
+    log(&a, "ok", format!("Logged in to {}.", a.angel.broker.name()));
     ok(json!({"loggedIn": true}))
 }
 
@@ -275,7 +304,7 @@ async fn logout(State(a): State<Arc<App>>) -> R {
 // ------------------------------------------------------------------ account data
 
 async fn funds(State(a): State<Arc<App>>) -> R {
-    let d = a.angel.funds().await?;
+    let d = money::funds(&a).await?;
     ok(json!({
         "cash": nf(&d, "availablecash"),
         "used": nf(&d, "utiliseddebits"),
@@ -357,9 +386,13 @@ async fn positions(State(a): State<Arc<App>>) -> R {
             nf(&p, "sellamount") + nf(&p, "cfsellamount")
         };
         let mut pnl = sell - buy;
+        let mult = multiplier(&p);
         let mut ltp = 0.0;
         if net != 0.0 {
-            if let Ok(l) = a
+            if a.angel.is_kite() && nf(&p, "ltp") > 0.0 {
+                ltp = nf(&p, "ltp");
+                pnl += net * ltp * mult;
+            } else if let Ok(l) = a
                 .angel
                 .ltp(
                     &txt(&p, "exchange"),
@@ -370,7 +403,7 @@ async fn positions(State(a): State<Arc<App>>) -> R {
             {
                 ltp = nf(&l, "ltp");
                 if ltp > 0.0 {
-                    pnl += net * ltp;
+                    pnl += net * ltp * mult;
                 }
             }
         }
@@ -390,6 +423,16 @@ async fn positions(State(a): State<Arc<App>>) -> R {
     }
     rows.sort_by_key(|r| !r["open"].as_bool().unwrap_or(false));
     ok(json!({"rows": rows, "total": total}))
+}
+
+/// Rupees per point for one unit. 1 except for Zerodha's commodity positions.
+fn multiplier(p: &Value) -> f64 {
+    let m = nf(p, "_mult");
+    if m > 0.0 {
+        m
+    } else {
+        1.0
+    }
 }
 
 /// Adds underlying, expiry, strike, CE/PE/FUT/EQ, lot and per-order limit to a row from the instrument list.
@@ -448,7 +491,8 @@ async fn book(State(a): State<Arc<App>>) -> R {
         } else {
             nf(&p, "sellamount") + nf(&p, "cfsellamount")
         };
-        let base = sell - buy; // what is already booked; live P&L is base + net * price
+        let base = sell - buy; // what is already booked; live P&L is base + net * price * multiplier
+        let mult = multiplier(&p);
         let mut pnl = base;
         let mut ltp = 0.0;
         if net != 0.0 {
@@ -457,6 +501,9 @@ async fn book(State(a): State<Arc<App>>) -> R {
                 .feed
                 .ltp(&txt(&p, "exchange"), &txt(&p, "symboltoken"))
                 .unwrap_or(0.0);
+            if ltp <= 0.0 && a.angel.is_kite() {
+                ltp = nf(&p, "ltp");
+            }
             if ltp <= 0.0 {
                 if let Ok(l) = a
                     .angel
@@ -471,7 +518,7 @@ async fn book(State(a): State<Arc<App>>) -> R {
                 }
             }
             if ltp > 0.0 {
-                pnl += net * ltp;
+                pnl += net * ltp * mult;
             }
         }
         total += pnl;
@@ -485,7 +532,7 @@ async fn book(State(a): State<Arc<App>>) -> R {
         let mut row = json!({
             "key": pos_key(&p), "exchange": txt(&p, "exchange"), "symbol": txt(&p, "tradingsymbol"),
             "token": txt(&p, "symboltoken"), "product": txt(&p, "producttype"),
-            "net": net, "avg": avg, "ltp": ltp, "pnl": pnl, "base": base, "open": net != 0.0,
+            "net": net, "avg": avg, "ltp": ltp, "pnl": pnl, "base": base, "mult": mult, "open": net != 0.0,
             "buyqty": nf(&p, "buyqty"), "sellqty": nf(&p, "sellqty"), "cfqty": nf(&p, "cfbuyqty") - nf(&p, "cfsellqty"),
             "buyavg": nf(&p, "buyavgprice"), "sellavg": nf(&p, "sellavgprice"),
         });
@@ -523,10 +570,12 @@ async fn book(State(a): State<Arc<App>>) -> R {
         r["oco_qty"] = json!(report.oco.get(&k).copied().unwrap_or(0.0));
     }
     let count = |l: &str| report.issues.iter().filter(|i| i["level"] == l).count();
-    ok(json!({
+    let data = json!({
         "orders": orders, "positions": rows, "total": total,
         "issues": report.issues, "danger": count("danger"), "warn": count("warn"),
-    }))
+    });
+    a.screen.put(&data);
+    ok(data)
 }
 
 #[derive(Deserialize)]
@@ -544,7 +593,7 @@ async fn feed_watch(State(a): State<Arc<App>>, Json(b): Json<WatchBody>) -> R {
     let v: Vec<(String, String)> = b
         .items
         .into_iter()
-        .take(50)
+        .take(150) // an option chain on screen is some forty of these
         .map(|i| (i.exchange, i.token))
         .collect();
     a.feed.set_extra(&v);
@@ -564,6 +613,14 @@ async fn ltp(State(a): State<Arc<App>>, Query(q): Query<LtpQ>) -> R {
 async fn margin(State(a): State<Arc<App>>, Json(b): Json<Value>) -> R {
     // Same checks as a real order, so the answer is for an order that could be sent.
     let body = angel::build_place(&b)?;
+    if a.angel.is_kite() {
+        let d = a.angel.kite_margin(&body).await?;
+        return ok(json!({"required": nf(&d, "totalMarginRequired"), "raw": d}));
+    }
+    if a.angel.is_kotak() {
+        let d = a.angel.kotak_margin(&body).await?;
+        return ok(json!({"required": nf(&d, "totalMarginRequired"), "raw": d}));
+    }
     let pos = json!([{
         "exchange": txt(&body, "exchange"), "qty": nf(&body, "quantity"), "price": nf(&body, "price"),
         "productType": txt(&body, "producttype"), "token": txt(&body, "symboltoken"),
@@ -594,11 +651,34 @@ async fn search(State(a): State<Arc<App>>, Query(q): Query<SearchQ>) -> R {
             503,
             "SCRIPS_LOADING",
             "Instrument list is still loading",
-            "The daily list of contracts is being downloaded from Angel One.",
+            a.scrip_note.read().await.clone(),
             "Try the search again in a few seconds.",
         ));
     }
     ok(json!(scrips::search(&all, &q.q, &q.exchange, 40)))
+}
+
+#[derive(Deserialize)]
+struct ChainQ {
+    under: String,
+    #[serde(default)]
+    expiry: String,
+}
+async fn chain(State(a): State<Arc<App>>, Query(q): Query<ChainQ>) -> R {
+    let all = a.scrips.read().await.clone();
+    if all.is_empty() {
+        return Err(AppError::new(
+            503,
+            "SCRIPS_LOADING",
+            "Instrument list is still loading",
+            a.scrip_note.read().await.clone(),
+            "Try again in a few seconds.",
+        ));
+    }
+    let (expiries, expiry, items) = scrips::chain(&all, &q.under, &q.expiry);
+    ok(
+        json!({"names": scrips::underlyings(&all), "expiries": expiries, "expiry": expiry, "items": items}),
+    )
 }
 
 // ------------------------------------------------------------------ orders
@@ -740,33 +820,175 @@ fn sl_order(entry: &Value, qty: u64, spec: &Value) -> Value {
 }
 
 /// Sends all the pieces at once. The order gate keeps the count under Angel One's 9 per second.
-/// Returns what went out, the first refusal, and how many units were refused.
+/// Returns what went out, the first refusal, how many units did not get an order number, and how many of those
+/// may or may not have reached the exchange.
 async fn send_slices(
-    a: &App,
+    a: &Arc<App>,
     template: &Value,
     slices: &[u64],
-) -> (Vec<Value>, Option<AppError>, u64) {
+) -> (Vec<Value>, Option<AppError>, u64, u64) {
+    // a market order becomes a limit order here, for an account that may not send market orders
+    let template = match market::as_limit(a, template).await {
+        Ok(t) => t,
+        Err(e) => {
+            let all: u64 = slices.iter().sum();
+            return (vec![], Some(e), all, 0);
+        }
+    };
+    let converted = template["ordertype"] == "LIMIT";
+    let price = if converted {
+        txt(&template, "price")
+    } else {
+        String::new()
+    };
     let jobs = slices.iter().map(|q| {
         let mut o = template.clone();
         o["quantity"] = json!(q);
         let q = *q;
         async move { (q, a.angel.place(&o).await) }
     });
+    let chased = template.clone();
     let mut sent = vec![];
     let mut err = None;
     let mut failed = 0u64;
+    let mut unsure = 0u64;
     for (q, r) in futures_util::future::join_all(jobs).await {
         match r {
             Ok(d) => {
-                sent.push(json!({"orderid": txt(&d, "orderid"), "qty": q, "ms": d["_ms"].clone()}))
+                if converted {
+                    market::chase(a.clone(), chased.clone(), txt(&d, "orderid"));
+                }
+                sent.push(json!({"orderid": txt(&d, "orderid"), "qty": q, "ms": d["_ms"].clone(), "limit": price}))
             }
             Err(e) => {
                 failed += q;
+                if e.may_have_gone() {
+                    unsure += q;
+                }
                 err.get_or_insert(e);
             }
         }
     }
-    (sent, err, failed)
+    (sent, err, failed, unsure)
+}
+
+/// Why a stop loss with this trigger would already be passed when the entry fills. The broker refuses such a stop
+/// loss after the entry, which leaves the position with none. `ltp` is the live price, when it is known.
+fn passed_stop_loss(entry: &Value, trigger: f64, ltp: Option<f64>) -> Option<String> {
+    let buy = txt(entry, "transactiontype") == "BUY";
+    let kind = txt(entry, "ordertype");
+    let own = match kind.as_str() {
+        "LIMIT" | "STOPLOSS_LIMIT" => nf(entry, "price"),
+        "STOPLOSS_MARKET" => nf(entry, "triggerprice"),
+        _ => 0.0,
+    };
+    // a stop loss entry fills later, at its own price; the others can fill at the live price
+    let live = if kind.starts_with("STOPLOSS") {
+        None
+    } else {
+        ltp
+    };
+    let prices = [Some(own), live].into_iter().flatten().filter(|p| *p > 0.0);
+    let fill = if buy {
+        prices.reduce(f64::min)
+    } else {
+        prices.reduce(f64::max)
+    }?;
+    let passed = if buy {
+        trigger >= fill
+    } else {
+        trigger <= fill
+    };
+    passed.then(|| {
+        format!(
+            "The stop loss trigger {trigger:.2} is already passed: the entry would fill near {fill:.2}. A {} stop loss must trigger {} that. Nothing was sent.",
+            if buy { "buy entry's" } else { "sell entry's" },
+            if buy { "below" } else { "above" },
+        )
+    })
+}
+
+async fn market_rule(State(a): State<Arc<App>>) -> R {
+    ok(json!(market::rule(&a)))
+}
+
+async fn set_market_rule(State(a): State<Arc<App>>, Json(rule): Json<market::Rule>) -> R {
+    let rule = rule.checked()?;
+    market::set_rule(&a, rule.clone())?;
+    log(
+        &a,
+        "info",
+        if rule.on {
+            "Market orders are now sent as limit orders."
+        } else {
+            "Market orders are now sent as they are."
+        }
+        .into(),
+    );
+    ok(json!(rule))
+}
+
+/// Everything that can be refused before an order goes near the broker. `b` is the order without its stop loss.
+/// Returns the order as the broker takes it.
+async fn validate(a: &App, b: &Value, sl: Option<&Value>) -> Result<Value, AppError> {
+    let body = angel::build_place(b)?;
+    if body["producttype"] == "BO" {
+        if a.angel.broker != Broker::Angel {
+            return Err(AppError::input(
+                "Bracket orders here are Angel One's. Zerodha has cover orders on its own page.",
+            ));
+        }
+        if sl.is_some() {
+            return Err(AppError::input(
+                "A bracket order already carries its stop loss.",
+            ));
+        }
+    }
+    if let Some(s) = sl {
+        let ltp = if b["amo"] == true {
+            None
+        } else {
+            a.feed.ltp(&txt(b, "exchange"), &txt(b, "symboltoken"))
+        };
+        if let Some(why) = passed_stop_loss(b, nf(s, "trigger"), ltp) {
+            return Err(AppError::input(why));
+        }
+    }
+    let inst = instr_for(
+        a,
+        &txt(b, "exchange"),
+        &txt(b, "symboltoken"),
+        &txt(b, "tradingsymbol"),
+    )
+    .await;
+    if a.angel.broker != Broker::Angel {
+        // an instrument picked from the Angel One list must never reach Zerodha under another contract's lot size
+        if inst
+            .as_ref()
+            .is_some_and(|i| i.symbol != txt(b, "tradingsymbol"))
+        {
+            return Err(AppError::input(
+                "This contract was picked for another broker. Pick it again from the search list.",
+            ));
+        }
+        if b["amo"] == true && sl.is_some() {
+            return Err(AppError::input(
+                "A stop loss cannot go with an after market order: place it after the order fills.",
+            ));
+        }
+    }
+    let lot = inst.map(|i| i.lot as u64).unwrap_or(1);
+    let qty = nf(b, "quantity") as u64;
+    if lot > 1 && !qty.is_multiple_of(lot) {
+        return Err(AppError::input(format!(
+            "{qty} units is not a whole number of lots. One lot is {lot} units."
+        )));
+    }
+    // A bad stop loss is refused before the entry goes out, not after.
+    if let Some(s) = sl {
+        angel::build_place(&sl_order(b, lot.max(1), s))?;
+    }
+    Ok(body)
 }
 
 async fn place(State(a): State<Arc<App>>, Json(mut b): Json<Value>) -> R {
@@ -779,19 +1001,10 @@ async fn place(State(a): State<Arc<App>>, Json(mut b): Json<Value>) -> R {
         .and_then(|o| o.remove("allow_duplicate"))
         .and_then(|v| v.as_bool())
         .unwrap_or(false);
-    angel::build_place(&b)?;
+    let body = validate(&a, &b, sl.as_ref()).await?;
+    let dup_key = order_key(&b);
+    margin::check(&a, std::slice::from_ref(&body)).await?;
     // The same order twice within 10 seconds is almost always a double click. Ask before sending it again.
-    let dup_key = format!(
-        "{}|{}|{}|{}|{}|{}|{}|{}",
-        txt(&b, "exchange"),
-        txt(&b, "symboltoken"),
-        txt(&b, "transactiontype"),
-        txt(&b, "quantity"),
-        txt(&b, "ordertype"),
-        txt(&b, "producttype"),
-        txt(&b, "price"),
-        txt(&b, "triggerprice")
-    );
     {
         let mut r = a.recent.lock().unwrap();
         r.retain(|(at, _)| at.elapsed() < Duration::from_secs(10));
@@ -804,11 +1017,27 @@ async fn place(State(a): State<Arc<App>>, Json(mut b): Json<Value>) -> R {
         }
         r.push((Instant::now(), dup_key.clone()));
     }
-    let result = place_inner(&a, b, sl).await;
+    let result = place_inner(&a, b, sl, true).await;
     if result.as_ref().is_err_and(|e| !e.may_have_gone()) {
         a.recent.lock().unwrap().retain(|(_, k)| *k != dup_key); // nothing went out, so a retry is fine
     }
     result
+}
+
+/// What makes two orders the same order, as far as the screen is concerned.
+fn order_key(b: &Value) -> String {
+    [
+        "exchange",
+        "symboltoken",
+        "transactiontype",
+        "quantity",
+        "ordertype",
+        "producttype",
+        "price",
+        "triggerprice",
+    ]
+    .map(|k| txt(b, k))
+    .join("|")
 }
 
 fn label_of(b: &Value) -> String {
@@ -820,7 +1049,9 @@ fn label_of(b: &Value) -> String {
     )
 }
 
-async fn place_inner(a: &Arc<App>, b: Value, sl: Option<Value>) -> R {
+/// Sends one checked order. `check_after` looks at the order book a few seconds later; a basket does that once
+/// for all of its orders instead.
+async fn place_inner(a: &Arc<App>, b: Value, sl: Option<Value>, check_after: bool) -> R {
     let a = a.clone();
     let qty = nf(&b, "quantity") as u64;
     let inst = instr_for(
@@ -830,19 +1061,7 @@ async fn place_inner(a: &Arc<App>, b: Value, sl: Option<Value>) -> R {
         &txt(&b, "tradingsymbol"),
     )
     .await;
-    let (lot, max) = inst
-        .as_ref()
-        .map(|i| (i.lot as u64, i.max_qty))
-        .unwrap_or((1, 0));
-    if lot > 1 && !qty.is_multiple_of(lot) {
-        return Err(AppError::input(format!(
-            "{qty} units is not a whole number of lots. One lot is {lot} units."
-        )));
-    }
-    // A bad stop loss is refused before the entry goes out, not after.
-    if let Some(s) = &sl {
-        angel::build_place(&sl_order(&b, lot.max(1), s))?;
-    }
+    let max = inst.as_ref().map(|i| i.max_qty).unwrap_or(0);
     let slices = scrips::slice_qty(qty, max);
     let label = format!(
         "{} {} {}",
@@ -851,8 +1070,9 @@ async fn place_inner(a: &Arc<App>, b: Value, sl: Option<Value>) -> R {
         txt(&b, "tradingsymbol")
     );
     let order_events = sl.as_ref().map(|_| a.angel.events.subscribe());
+    a.money.changed();
     let t0 = Instant::now();
-    let (sent, err, failed) = send_slices(&a, &b, &slices).await;
+    let (sent, err, failed, _) = send_slices(&a, &b, &slices).await;
     let total_ms = t0.elapsed().as_millis() as u64;
     if sent.is_empty() {
         let e = err.unwrap_or_else(AppError::session_over);
@@ -907,10 +1127,21 @@ async fn place_inner(a: &Arc<App>, b: Value, sl: Option<Value>) -> R {
         );
     }
 
-    follow_up(&a, ids.clone(), Kind::Entry);
+    if check_after {
+        follow_up(&a, ids.clone(), Kind::Entry);
+    }
     let armed = sl.is_some();
     if let (Some(spec), Some(rx)) = (sl, order_events) {
-        tokio::spawn(protect(a.clone(), ids.clone(), b.clone(), spec, max, rx));
+        let saved = watches::Saved {
+            day: watches::today(),
+            account: a.id.clone(),
+            ids: ids.clone(),
+            entry: b.clone(),
+            spec,
+            max,
+            ..Default::default()
+        };
+        watch(&a, Watch::new(a.clone(), saved, false), rx);
     }
     ok(json!({
         "orders": sent, "total_ms": total_ms, "sliced": sent.len() > 1, "max_per_order": max,
@@ -935,6 +1166,39 @@ struct Watch {
     covered: u64,
     sl: std::collections::HashMap<String, u64>,
     detected: Option<Instant>,
+    /// failed tries in a row, and when to try again
+    tries: u32,
+    retry_at: Option<tokio::time::Instant>,
+    /// picked up after a restart: the position is checked before anything more is sent
+    resumed: bool,
+}
+
+/// Waits before each new try of a stop loss the broker did not take.
+const SL_RETRY_SECS: [u64; 3] = [1, 3, 8];
+
+/// Starts a watcher and keeps its handle, so it stops with its account.
+fn watch(a: &Arc<App>, w: Watch, rx: broadcast::Receiver<String>) {
+    watches::save(&w.saved());
+    let task = tokio::spawn(protect(w, rx));
+    let mut tasks = a.tasks.lock().unwrap();
+    tasks.retain(|t| !t.is_finished());
+    tasks.push(task);
+}
+
+/// Picks up the stop loss watchers that were running when the app last stopped.
+fn resume_watches(a: &Arc<App>) {
+    for saved in watches::load(&a.id) {
+        log(
+            a,
+            "info",
+            format!(
+                "Watching the entry on {} again, after a restart, to place its stop loss.",
+                txt(&saved.entry, "tradingsymbol")
+            ),
+        );
+        let rx = a.angel.events.subscribe();
+        watch(a, Watch::new(a.clone(), saved, true), rx);
+    }
 }
 
 fn is_terminal(status: &str) -> bool {
@@ -945,6 +1209,59 @@ fn is_terminal(status: &str) -> bool {
 }
 
 impl Watch {
+    fn new(a: Arc<App>, s: watches::Saved, resumed: bool) -> Self {
+        Watch {
+            symbol: txt(&s.entry, "tradingsymbol"),
+            a,
+            entry: s.entry,
+            spec: s.spec,
+            max: s.max,
+            ids: s.ids,
+            filled: Default::default(),
+            done: Default::default(),
+            covered: s.covered,
+            sl: s.sl,
+            detected: None,
+            tries: 0,
+            retry_at: None,
+            resumed,
+        }
+    }
+
+    fn saved(&self) -> watches::Saved {
+        watches::Saved {
+            day: watches::today(),
+            account: self.a.id.clone(),
+            ids: self.ids.clone(),
+            entry: self.entry.clone(),
+            spec: self.spec.clone(),
+            max: self.max,
+            covered: self.covered,
+            sl: self.sl.clone(),
+        }
+    }
+
+    /// Units of the position this entry opened that no stop loss covers. None when it cannot be read.
+    async fn room(&self) -> Option<u64> {
+        let positions = self.a.angel.positions().await.ok()?;
+        let book = self.a.angel.order_book().await.ok()?;
+        let sign = if txt(&self.entry, "transactiontype") == "BUY" {
+            1.0
+        } else {
+            -1.0
+        };
+        let held = positions.as_array()?.iter().find(|p| {
+            ["exchange", "symboltoken", "producttype"]
+                .iter()
+                .all(|k| txt(p, k) == txt(&self.entry, k))
+                && nf(p, "netqty") * sign > 0.0
+        });
+        Some(held.map_or(0, |p| {
+            let have = stop_loss_units(&marked_orders(&book, Some(&positions)), p);
+            (nf(p, "netqty").abs() - have).max(0.0) as u64
+        }))
+    }
+
     fn total_filled(&self) -> u64 {
         self.filled.values().sum::<f64>() as u64
     }
@@ -984,67 +1301,113 @@ impl Watch {
         );
     }
 
-    /// Places stop loss limit orders for whatever has filled and is not covered yet. False means stop watching.
-    async fn arm(&mut self) -> bool {
+    /// Places stop loss limit orders for whatever has filled and is not covered yet. What the broker clearly did not
+    /// take is tried again; what may have reached it is never sent again.
+    async fn arm(&mut self) {
         let filled = self.total_filled();
-        if filled <= self.covered {
-            return true;
+        if filled <= self.covered
+            || self
+                .retry_at
+                .is_some_and(|t| tokio::time::Instant::now() < t)
+        {
+            return;
         }
-        let add = filled - self.covered;
+        self.retry_at = None;
+        if self.a.angel.session_info().await.is_none() {
+            return;
+        }
+        let mut add = filled - self.covered;
+        if self.resumed {
+            let Some(room) = self.room().await else {
+                return;
+            };
+            self.resumed = false;
+            if room < add {
+                log(&self.a, "info", format!("{}: {} filled units need no new stop loss (already covered, or the position was closed).", self.symbol, add - room));
+                self.covered += add - room;
+                add = room;
+                watches::save(&self.saved());
+                if add == 0 {
+                    return;
+                }
+            }
+        }
         let order = sl_order(&self.entry, add, &self.spec);
-        let (sent, err, _failed) =
+        // written down before sending: a restart in the middle must not send these again
+        self.covered += add;
+        watches::save(&self.saved());
+        let (sent, err, failed, unsure) =
             send_slices(&self.a, &order, &scrips::slice_qty(add, self.max)).await;
-        let placed: u64 = sent.iter().map(|s| s["qty"].as_u64().unwrap_or(0)).sum();
         for s in &sent {
             self.sl
                 .insert(txt(s, "orderid"), s["qty"].as_u64().unwrap_or(0));
         }
-        self.covered += placed;
+        let refused = failed - unsure;
+        self.covered -= refused;
         if let Some(e) = err {
-            self.alert(
-                &format!("Stop loss NOT fully placed on {}", self.symbol),
-                format!(
-                    "{} of {} filled units are protected. {}. {}{}",
-                    self.covered,
-                    filled,
-                    e.title,
-                    e.message,
-                    if e.broker.is_empty() {
-                        String::new()
-                    } else {
-                        format!(" Angel One said: {}.", e.broker)
-                    }
-                ),
-            );
+            let said = if e.broker.is_empty() {
+                String::new()
+            } else {
+                format!(" Angel One said: {}.", e.broker)
+            };
+            let why = format!("{}. {}{said}", e.title, e.message);
             log(
                 &self.a,
                 "error",
-                format!(
-                    "Stop loss failed on {}: {}. {}",
-                    self.symbol, e.title, e.message
-                ),
+                format!("Stop loss failed on {}: {why}", self.symbol),
             );
-            return false;
+            if unsure > 0 {
+                self.alert(
+                    &format!("Stop loss may NOT be in place on {}", self.symbol),
+                    format!("{unsure} units got no clear answer and are not sent again. Check the Orders page. {why}"),
+                );
+            }
+            if refused > 0 {
+                if let Some(secs) = SL_RETRY_SECS.get(self.tries as usize) {
+                    self.tries += 1;
+                    self.retry_at = Some(tokio::time::Instant::now() + Duration::from_secs(*secs));
+                    self.alert(
+                        &format!("Stop loss not placed yet on {}", self.symbol),
+                        format!(
+                            "{refused} units are NOT protected. Trying again in {secs} s. {why}"
+                        ),
+                    );
+                } else {
+                    self.tries = 0;
+                    self.covered += refused; // given up on these; later fills are still covered
+                    self.alert(
+                        &format!("Stop loss NOT placed on {}", self.symbol),
+                        format!(
+                            "{refused} units are NOT protected after {} tries. {why}",
+                            SL_RETRY_SECS.len() + 1
+                        ),
+                    );
+                }
+            }
+        } else {
+            self.tries = 0;
         }
+        watches::save(&self.saved());
+        if sent.is_empty() {
+            return;
+        }
+        let placed: u64 = sent.iter().map(|s| s["qty"].as_u64().unwrap_or(0)).sum();
         let ids: Vec<String> = sent.iter().map(|s| txt(s, "orderid")).collect();
         let fast = self.detected.map(|d| d.elapsed().as_millis()).unwrap_or(0);
-        log(&self.a, "ok", format!("Stop loss limit placed on {}: {} units, trigger {}, limit {}. Order number {}. {} ms after the fill was seen.",
-            self.symbol, add, txt(&order, "triggerprice"), txt(&order, "price"), ids.join(", "), fast));
+        log(&self.a, "ok", format!("Stop loss limit placed on {}: {placed} units, trigger {}, limit {}. Order number {}. {} ms after the fill was seen.",
+            self.symbol, txt(&order, "triggerprice"), txt(&order, "price"), ids.join(", "), fast));
         notice(
             &self.a,
             true,
             "Stop loss placed",
             format!(
-                "{}: {} of {} filled units protected. Trigger {}, limit {}.",
+                "{}: {placed} units protected. Trigger {}, limit {}.",
                 self.symbol,
-                self.covered,
-                filled,
                 txt(&order, "triggerprice"),
                 txt(&order, "price")
             ),
             "",
         );
-        true
     }
 
     /// An exchange can refuse a stop loss after Angel One accepted it (for example when the price is already
@@ -1068,32 +1431,21 @@ impl Watch {
     }
 }
 
-async fn protect(
-    a: Arc<App>,
-    ids: Vec<String>,
-    entry: Value,
-    spec: Value,
-    max: u32,
-    mut rx: broadcast::Receiver<String>,
-) {
-    let mut w = Watch {
-        symbol: txt(&entry, "tradingsymbol"),
-        a: a.clone(),
-        entry,
-        spec,
-        max,
-        ids,
-        filled: Default::default(),
-        done: Default::default(),
-        covered: 0,
-        sl: Default::default(),
-        detected: None,
-    };
+async fn protect(mut w: Watch, mut rx: broadcast::Receiver<String>) {
+    follow(&mut w, &mut rx).await;
+    watches::remove(&w.a.id, &w.ids);
+}
+
+async fn follow(w: &mut Watch, rx: &mut broadcast::Receiver<String>) {
+    let a = w.a.clone();
+    let mut logged_out = false;
     let started = Instant::now();
     let mut next_poll = tokio::time::Instant::now() + Duration::from_millis(600);
     let mut grace_until: Option<Instant> = None;
     loop {
+        let retry = w.retry_at;
         tokio::select! {
+            _ = tokio::time::sleep_until(retry.unwrap_or(next_poll)), if retry.is_some() => {}
             ev = rx.recv() => match ev {
                 Ok(s) => {
                     let Ok(v) = serde_json::from_str::<Value>(&s) else { continue };
@@ -1111,8 +1463,12 @@ async fn protect(
             _ = tokio::time::sleep_until(next_poll) => {
                 let gap = if started.elapsed() < Duration::from_secs(120) { 2 } else { 5 };
                 next_poll = tokio::time::Instant::now() + Duration::from_secs(gap);
-                if a.angel.session_info().await.is_none() { return; }
-                if let Ok(book) = a.angel.order_book().await {
+                if a.angel.session_info().await.is_none() {
+                    if !logged_out {
+                        logged_out = true;
+                        w.alert(&format!("Stop loss waiting for login: {}", w.symbol), "The login ended, so the stop loss cannot be placed until you log in again.".into());
+                    }
+                } else if let Ok(book) = a.angel.order_book_recent().await {
                     let rows = book.as_array().cloned().unwrap_or_default();
                     for o in &rows {
                         w.note(o);
@@ -1127,9 +1483,7 @@ async fn protect(
                 }
             }
         }
-        if !w.arm().await {
-            return;
-        }
+        w.arm().await;
         if started.elapsed() > Duration::from_secs(8 * 3600) {
             notice(
                 &a,
@@ -1428,6 +1782,12 @@ async fn exit_inner(a: &Arc<App>, b: ExitBody) -> R {
             continue;
         };
         let symbol = txt(&p, "tradingsymbol");
+        // a bracket position is closed through its own waiting orders: a fresh order would open a new one
+        if txt(&p, "producttype") == "BO" {
+            return Err(AppError::input(format!(
+                "{symbol} is a bracket order. Cancel its waiting stop loss or target on the Orders page to close it."
+            )));
+        }
         let size = nf(&p, "netqty").abs() as u64;
         let inst = instr_for(a, &txt(&p, "exchange"), &txt(&p, "symboltoken"), &symbol).await;
         let (lot, max) = inst
@@ -1507,7 +1867,7 @@ async fn exit_inner(a: &Arc<App>, b: ExitBody) -> R {
                 "Check the Orders page. A leftover stop loss that fires later can open a new position.",
             );
         }
-        let (sent, err, failed) = send_slices(a, &order, &scrips::slice_qty(q, max)).await;
+        let (sent, err, failed, _) = send_slices(a, &order, &scrips::slice_qty(q, max)).await;
         if sent.is_empty() {
             let e = err.unwrap_or_else(AppError::session_over);
             log(
@@ -1626,9 +1986,36 @@ struct SlBody {
     allow_extra: bool,
 }
 
+/// One stop loss at a time per position: two requests would both find no stop loss and both place one, and when
+/// both fire the second opens a new position.
+async fn stoploss(State(a): State<Arc<App>>, Json(b): Json<SlBody>) -> R {
+    let guard = format!("sl|{}", b.key);
+    {
+        let mut r = a.recent.lock().unwrap();
+        r.retain(|(at, _)| at.elapsed() < Duration::from_secs(10));
+        if r.iter()
+            .any(|(at, k)| *k == guard && at.elapsed() < Duration::from_secs(5))
+        {
+            return Err(AppError::new(
+                409,
+                "SL_BUSY",
+                "A stop loss was just sent",
+                "Sending it twice could open a new position when both fire.",
+                "Wait 5 seconds, look at Orders, then add another only if it is still needed.",
+            ));
+        }
+        r.push((Instant::now(), guard.clone()));
+    }
+    let result = place_stoploss(&a, b).await;
+    if result.as_ref().is_err_and(|e| !e.may_have_gone()) {
+        a.recent.lock().unwrap().retain(|(_, k)| *k != guard);
+    }
+    result
+}
+
 /// Puts a stop loss LIMIT order on an open position (all of it or `qty` units), on the opposite side. Split to the
 /// exchange limit per order when needed.
-async fn stoploss(State(a): State<Arc<App>>, Json(b): Json<SlBody>) -> R {
+async fn place_stoploss(a: &Arc<App>, b: SlBody) -> R {
     let positions = a.angel.positions().await?;
     let p = positions
         .as_array()
@@ -1646,6 +2033,11 @@ async fn stoploss(State(a): State<Arc<App>>, Json(b): Json<SlBody>) -> R {
     let size = nf(&p, "netqty").abs() as u64;
     if size == 0 {
         return Err(AppError::input("That position is already closed."));
+    }
+    if txt(&p, "producttype") == "BO" {
+        return Err(AppError::input(
+            "This is a bracket order: it already has its own stop loss.",
+        ));
     }
     let net = b.qty.unwrap_or(size);
     if net == 0 || net > size {
@@ -1668,25 +2060,25 @@ async fn stoploss(State(a): State<Arc<App>>, Json(b): Json<SlBody>) -> R {
     }
     let spec = json!({"trigger": b.trigger, "price": b.price});
     let inst = instr_for(
-        &a,
+        a,
         &txt(&p, "exchange"),
         &txt(&p, "symboltoken"),
         &txt(&p, "tradingsymbol"),
     )
     .await;
     let (lot, max) = inst.map(|i| (i.lot as u64, i.max_qty)).unwrap_or((1, 0));
-    if lot > 1 && net % lot != 0 {
+    if lot > 1 && !net.is_multiple_of(lot) {
         return Err(AppError::input(format!(
             "{net} units is not a whole number of lots. One lot is {lot} units."
         )));
     }
     let order = sl_order(&entry_like, net, &spec);
     angel::build_place(&order)?; // trigger and limit checked before anything is sent
-    let (sent, err, failed) = send_slices(&a, &order, &scrips::slice_qty(net, max)).await;
+    let (sent, err, failed, _) = send_slices(a, &order, &scrips::slice_qty(net, max)).await;
     if sent.is_empty() {
         let e = err.unwrap_or_else(AppError::session_over);
         log(
-            &a,
+            a,
             "error",
             format!(
                 "Stop loss not placed on {}: {}. {}",
@@ -1699,7 +2091,7 @@ async fn stoploss(State(a): State<Arc<App>>, Json(b): Json<SlBody>) -> R {
     }
     let ids: Vec<String> = sent.iter().map(|s| txt(s, "orderid")).collect();
     log(
-        &a,
+        a,
         "ok",
         format!(
             "Stop loss limit placed on {}: {} units, trigger {}, limit {}. Order number {}.",
@@ -1710,7 +2102,7 @@ async fn stoploss(State(a): State<Arc<App>>, Json(b): Json<SlBody>) -> R {
             ids.join(", ")
         ),
     );
-    follow_up(&a, ids, Kind::StopLoss);
+    follow_up(a, ids, Kind::StopLoss);
     ok(json!({"orders": sent, "error": err.as_ref().map(err_json), "unsent": failed}))
 }
 
@@ -1944,6 +2336,116 @@ async fn convert(State(a): State<Arc<App>>, Json(b): Json<ConvertBody>) -> R {
     ok(json!({"product": new}))
 }
 
+// ------------------------------------------------------------------ Zerodha only
+
+#[derive(Deserialize)]
+struct KiteSession {
+    /// the request token, or the whole address Zerodha redirected to
+    request_token: String,
+}
+
+/// For a server the redirect cannot reach (a VPS opened through a tunnel): the address is pasted in by hand.
+async fn kite_session(State(a): State<Arc<App>>, Json(b): Json<KiteSession>) -> R {
+    if !a.angel.is_kite() {
+        return Err(AppError::input("This is not a Zerodha account."));
+    }
+    let text = b.request_token.trim();
+    let token = text
+        .split_once("request_token=")
+        .map(|(_, rest)| rest.split('&').next().unwrap_or(""))
+        .unwrap_or(text);
+    a.angel.kite_finish(token).await?;
+    log(&a, "ok", "Logged in to Zerodha.".into());
+    ok(json!({"loggedIn": true}))
+}
+
+#[derive(Deserialize)]
+struct KiteCall {
+    method: String,
+    path: String,
+    #[serde(default)]
+    query: Vec<(String, String)>,
+    #[serde(default)]
+    form: Vec<(String, String)>,
+    #[serde(default)]
+    json: Option<Value>,
+}
+
+/// Every other documented Kite request (alerts, quotes, candles, holdings authorisation, margins, mutual funds,
+/// iceberg and other order varieties). The list of what may be asked is in kite.rs.
+async fn kite_call(State(a): State<Arc<App>>, Json(b): Json<KiteCall>) -> R {
+    if !a.angel.is_kite() {
+        return Err(AppError::input("This is not a Zerodha account."));
+    }
+    let writes = !b.method.eq_ignore_ascii_case("GET");
+    let result = a
+        .angel
+        .kite_call(&b.method, &b.path, &b.query, &b.form, b.json.as_ref())
+        .await;
+    // margin and charge sums are POSTs that change nothing
+    if writes && !b.path.starts_with("/margins") && !b.path.starts_with("/charges") {
+        match &result {
+            Ok(_) => log(
+                &a,
+                "ok",
+                format!("Zerodha accepted: {} {}", b.method.to_uppercase(), b.path),
+            ),
+            Err(e) => log(
+                &a,
+                "error",
+                format!(
+                    "{} {} failed: {}. {}",
+                    b.method.to_uppercase(),
+                    b.path,
+                    e.title,
+                    e.message
+                ),
+            ),
+        }
+    }
+    let mut data = result?;
+    if b.path == "/portfolio/holdings/authorise" {
+        // the person finishes it on CDSL's page, reached through this address
+        let request = txt(&data, "request_id");
+        let key = a.angel.api_key().await.unwrap_or_default();
+        data["url"] = json!(format!(
+            "{}/connect/portfolio/authorise/holdings/{key}/{request}",
+            kite::login_base()
+        ));
+    }
+    ok(data)
+}
+
+// ------------------------------------------------------------------ Kotak Neo only
+
+#[derive(Deserialize)]
+struct KotakCall {
+    path: String,
+    #[serde(default)]
+    query: Vec<(String, String)>,
+}
+
+/// Quotes with depth, candles, expiries and option chain, for the Kotak page. Read only.
+async fn kotak_data(State(a): State<Arc<App>>, Json(b): Json<KotakCall>) -> R {
+    if !a.angel.is_kotak() {
+        return Err(AppError::input("This is not a Kotak Neo account."));
+    }
+    ok(a.angel.kotak_data(&b.path, &b.query).await?)
+}
+
+/// Every stage one order went through.
+async fn kotak_history(
+    State(a): State<Arc<App>>,
+    Query(q): Query<std::collections::HashMap<String, String>>,
+) -> R {
+    if !a.angel.is_kotak() {
+        return Err(AppError::input("This is not a Kotak Neo account."));
+    }
+    ok(a.angel
+        .kotak_history(q.get("id").map(String::as_str).unwrap_or_default())
+        .await?)
+}
+
 // ------------------------------------------------------------------ page and live feed
 
 async fn not_built() -> Html<&'static str> {
@@ -2006,7 +2508,11 @@ fn api_router() -> Router<Arc<App>> {
         .route("/api/holdings", get(holdings))
         .route("/api/ltp", get(ltp))
         .route("/api/margin", post(margin))
+        .route("/api/market_rule", get(market_rule).post(set_market_rule))
+        .route("/api/basket/check", post(basket::check))
+        .route("/api/basket/send", post(basket::send))
         .route("/api/search", get(search))
+        .route("/api/chain", get(chain))
         .route("/api/order/check", post(check))
         .route("/api/order/place", post(place))
         .route("/api/order/modify", post(modify))
@@ -2019,6 +2525,10 @@ fn api_router() -> Router<Arc<App>> {
         .route("/api/gtt/modify", post(gtt_modify))
         .route("/api/gtt/cancel", post(gtt_cancel))
         .route("/api/convert", post(convert))
+        .route("/api/kite/session", post(kite_session))
+        .route("/api/kite/call", post(kite_call))
+        .route("/api/kotak/data", post(kotak_data))
+        .route("/api/kotak/history", get(kotak_history))
 }
 
 #[tokio::main]
@@ -2091,6 +2601,310 @@ async fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_stop_loss_the_price_has_already_passed_is_refused() {
+        let order = |side: &str, kind: &str, price: f64| json!({"transactiontype":side,"ordertype":kind,"price":price});
+        assert!(passed_stop_loss(&order("BUY", "LIMIT", 100.0), 101.0, None).is_some());
+        assert!(passed_stop_loss(&order("BUY", "LIMIT", 100.0), 95.0, Some(90.0)).is_some());
+        assert!(passed_stop_loss(&order("BUY", "LIMIT", 100.0), 95.0, Some(99.0)).is_none());
+        assert!(passed_stop_loss(&order("SELL", "MARKET", 0.0), 90.0, Some(100.0)).is_some());
+        assert!(passed_stop_loss(&order("SELL", "MARKET", 0.0), 110.0, Some(100.0)).is_none());
+        // a breakout entry fills at its own price, not at today's
+        assert!(
+            passed_stop_loss(&order("BUY", "STOPLOSS_LIMIT", 120.0), 110.0, Some(100.0)).is_none()
+        );
+        // no price known: nothing to judge by
+        assert!(passed_stop_loss(&order("BUY", "MARKET", 0.0), 110.0, None).is_none());
+    }
+
+    /// An account logged in to a pretend broker that refuses the first `refuse` orders and holds `held` units.
+    async fn pretend(name: &str, refuse: usize, held: i64) -> (Arc<App>, Arc<Mutex<Vec<Value>>>) {
+        let got: Arc<Mutex<Vec<Value>>> = Default::default();
+        let g = got.clone();
+        let router = Router::new()
+            .route(
+                "/rest/secure/angelbroking/order/v1/placeOrder",
+                post(move |Json(b): Json<Value>| async move {
+                    let mut all = g.lock().unwrap();
+                    all.push(b);
+                    Json(if all.len() <= refuse {
+                        json!({"status": false, "errorcode": "AB4036", "message": "no"})
+                    } else {
+                        json!({"status": true, "data": {"orderid": format!("S{}", all.len())}})
+                    })
+                }),
+            )
+            .route(
+                "/rest/secure/angelbroking/order/v1/getOrderBook",
+                // for the chase test, every order placed stays waiting at the price it was last given
+                get({
+                    let (placed, open) = (got.clone(), name.starts_with("chase"));
+                    move || async move {
+                        let all = placed.lock().unwrap().clone();
+                        let rows: Vec<Value> = all.iter().filter(|o| open && o.get("orderid").is_none()).enumerate()
+                            .map(|(i, o)| {
+                                let id = format!("S{}", i + 1);
+                                let changed = all.iter().rev().find(|c| c["orderid"] == id.as_str()).map(|c| c["price"].clone());
+                                json!({"orderid": id, "orderstatus": "open", "price": changed.unwrap_or_else(|| o["price"].clone()), "quantity": o["quantity"], "variety": "NORMAL"})
+                            })
+                            .collect();
+                        Json(json!({"status": true, "data": rows}))
+                    }
+                }),
+            )
+            .route(
+                "/rest/secure/angelbroking/order/v1/modifyOrder",
+                post({
+                    let changes = got.clone();
+                    move |Json(b): Json<Value>| async move {
+                        changes.lock().unwrap().push(b.clone());
+                        Json(json!({"status": true, "data": {"orderid": b["orderid"]}}))
+                    }
+                }),
+            )
+            .route(
+                "/rest/secure/angelbroking/order/v1/getPosition",
+                get(move || async move {
+                    Json(json!({"status": true, "data": [{"exchange":"NFO","symboltoken":"1","producttype":"INTRADAY","netqty": held.to_string()}]}))
+                }),
+            )
+            .route(
+                "/rest/secure/angelbroking/order/v1/getLtpData",
+                // no price for one token, to check that nothing is sent without one
+                post(|Json(b): Json<Value>| async move {
+                    let ltp = if b["symboltoken"] == "404" { 0.0 } else { 100.0 };
+                    Json(json!({"status": true, "data": {"ltp": ltp}}))
+                }),
+            )
+            .route(
+                "/rest/secure/angelbroking/user/v1/getRMS",
+                get(|| async { Json(json!({"status": true, "data": {"net": "100000"}})) }),
+            )
+            .route(
+                "/rest/secure/angelbroking/margin/v1/batch",
+                // one lakh and more for a sold leg without enough hedge, a small figure otherwise
+                post(|Json(b): Json<Value>| async move {
+                    let legs = b["positions"].as_array().cloned().unwrap_or_default();
+                    let sold = legs.iter().filter(|l| l["tradeType"] == "SELL").count();
+                    let need = if sold > 1 { 250_000.0 } else { 40_000.0 };
+                    Json(json!({"status": true, "data": {"totalMarginRequired": need}}))
+                }),
+            );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        let app = Arc::new(App {
+            id: name.into(),
+            cfg: Default::default(),
+            angel: Arc::new(Angel::pretend(address).await),
+            ws_up: Default::default(),
+            feed: Default::default(),
+            recent: Default::default(),
+            money: Default::default(),
+            screen: Default::default(),
+            market: Default::default(),
+            basket: Default::default(),
+            scrips: Default::default(),
+            index: Default::default(),
+            scrip_note: Default::default(),
+            tasks: Default::default(),
+        });
+        (app, got)
+    }
+
+    fn leg(side: &str, token: u32) -> Value {
+        json!({"exchange":"NFO","symboltoken":token.to_string(),"tradingsymbol":format!("X{token}"),"transactiontype":side,"ordertype":"MARKET","producttype":"INTRADAY","duration":"DAY","quantity":65})
+    }
+
+    async fn basket_of(a: &Arc<App>, orders: Vec<Value>) -> Result<Value, AppError> {
+        let body = serde_json::from_value(json!({"orders": orders})).unwrap();
+        basket::send(State(a.clone()), Json(body))
+            .await
+            .map(|r| r.0["data"].clone())
+    }
+
+    #[tokio::test]
+    async fn a_basket_without_enough_margin_sends_nothing() {
+        let (a, got) = pretend("margin", 0, 0).await;
+        let e = basket_of(
+            &a,
+            vec![leg("SELL", 2), leg("SELL", 3), leg("BUY", 4), leg("BUY", 5)],
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(e.code, "MARGIN");
+        assert!(got.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn eighteen_legs_go_buys_first_and_sells_the_moment_they_fill() {
+        let (a, got) = pretend("eighteen", 0, 0).await;
+        // the order updates an exchange would send: every order filled, shortly after it is placed
+        let (app, placed) = (a.clone(), got.clone());
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                let n = placed.lock().unwrap().len();
+                for i in 1..=n {
+                    app.angel.emit("order", json!({"code":"AB05","order":{"orderid":format!("S{i}"),"orderstatus":"complete"}}));
+                }
+            }
+        });
+        // one sold leg only, so the pretend broker's margin figure stays small
+        let mut orders: Vec<Value> = (10..27).map(|t| leg("BUY", t)).collect();
+        orders.insert(0, leg("SELL", 99));
+        // as in use: the prices are streaming by the time Send is pressed
+        for t in (10..27).chain([99]) {
+            a.feed.pretend_price("NFO", &t.to_string(), 100.0);
+        }
+        let began = Instant::now();
+        let d = basket_of(&a, orders).await.unwrap();
+        let took = began.elapsed();
+        assert_eq!(d["sent"], 18, "{d}");
+        let sent = got.lock().unwrap();
+        assert_eq!(sent.len(), 18);
+        assert_eq!(sent[17]["transactiontype"], "SELL");
+        // market legs go as limits just past the last price of 100: above to buy, below to sell
+        assert_eq!(
+            (sent[0]["ordertype"].as_str(), sent[0]["price"].as_str()),
+            (Some("LIMIT"), Some("102.50"))
+        );
+        assert_eq!(sent[17]["price"].as_str(), Some("97.50"));
+        assert!(sent[..17].iter().all(|o| o["transactiontype"] == "BUY"));
+        // 8 order calls in 1.05 s, so 18 take a little over two seconds and no more
+        println!("18 legs in {took:?}");
+        assert!(took < Duration::from_secs(5), "{took:?}");
+    }
+
+    #[tokio::test]
+    async fn a_basket_checked_ahead_goes_without_waiting_and_not_after_an_order_update() {
+        let (a, got) = pretend("ahead", 0, 0).await;
+        let orders: Vec<Value> = (10..18).map(|t| leg("BUY", t)).collect();
+        let body = || serde_json::from_value(json!({"orders": orders})).unwrap();
+        let _ = basket::check(State(a.clone()), Json(body())).await.unwrap();
+        assert!(got.lock().unwrap().is_empty()); // a check sends nothing
+        let began = Instant::now();
+        let d = basket::send(State(a.clone()), Json(body()))
+            .await
+            .unwrap()
+            .0["data"]
+            .clone();
+        println!("8 legs checked ahead: {:?}", began.elapsed());
+        assert_eq!(d["sent"], 8, "{d}");
+
+        let (a, _) = pretend("stale", 0, 0).await;
+        let asked = Instant::now();
+        std::thread::sleep(Duration::from_millis(20));
+        a.money.changed();
+        assert!(a.money.changed_since(asked));
+    }
+
+    #[tokio::test]
+    async fn an_unfilled_market_order_is_re_priced_and_the_last_try_goes_further() {
+        let (a, got) = pretend("chase", 0, 0).await;
+        let rule = market::Rule {
+            times: 2,
+            every_seconds: 1,
+            ..Default::default()
+        };
+        market::set_rule(&a, rule).unwrap();
+        a.feed.pretend_price("NFO", "7", 100.0);
+        let (sent, ..) = send_slices(&a, &leg("BUY", 7), &[65]).await;
+        assert_eq!(sent[0]["limit"], "102.50");
+        a.feed.pretend_price("NFO", "7", 104.0);
+        tokio::time::sleep(Duration::from_millis(3600)).await;
+        let prices: Vec<String> = got
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|o| txt(o, "price"))
+            .collect();
+        // sent, moved to the new price, then pushed through on the last try
+        assert_eq!(prices.len(), 3, "{prices:?}");
+        assert_eq!(prices[1], "106.60");
+        assert!(prices[2].parse::<f64>().unwrap() > 110.0, "{prices:?}");
+    }
+
+    #[tokio::test]
+    async fn a_leg_without_a_price_stops_the_whole_basket() {
+        let (a, got) = pretend("noprice", 0, 0).await;
+        let e = basket_of(&a, vec![leg("BUY", 2), leg("BUY", 404)])
+            .await
+            .unwrap_err();
+        assert!(e.message.contains("no price"), "{}", e.message);
+        assert!(got.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn sells_are_held_when_a_buy_is_refused() {
+        let (a, got) = pretend("held", 1, 0).await;
+        let d = basket_of(&a, vec![leg("SELL", 2), leg("BUY", 3)])
+            .await
+            .unwrap();
+        assert_eq!(
+            (d["sent"].as_u64(), d["legs"][0]["state"].as_str()),
+            (Some(0), Some("held"))
+        );
+        assert_eq!(got.lock().unwrap().len(), 1);
+    }
+
+    fn filled_watch(a: &Arc<App>, resumed: bool) -> Watch {
+        let saved = watches::Saved {
+            account: a.id.clone(),
+            ids: vec!["E1".into()],
+            entry: json!({"exchange":"NFO","symboltoken":"1","tradingsymbol":"X","transactiontype":"BUY","producttype":"INTRADAY"}),
+            spec: json!({"trigger":"80.00","price":"75.00"}),
+            ..Default::default()
+        };
+        let mut w = Watch::new(a.clone(), saved, resumed);
+        w.filled.insert("E1".into(), 65.0);
+        w
+    }
+
+    #[tokio::test]
+    async fn a_refused_stop_loss_is_tried_again() {
+        let (a, got) = pretend("retry", 1, 65).await;
+        let mut w = filled_watch(&a, false);
+        w.arm().await;
+        assert_eq!((w.covered, w.tries), (0, 1));
+        w.arm().await; // not yet time
+        assert_eq!(got.lock().unwrap().len(), 1);
+        w.retry_at = None;
+        w.arm().await;
+        assert_eq!((w.covered, w.tries, got.lock().unwrap().len()), (65, 0, 2));
+    }
+
+    #[tokio::test]
+    async fn the_running_watcher_retries_by_itself_after_a_fill() {
+        let (a, got) = pretend("running", 1, 65).await;
+        let mut w = filled_watch(&a, false);
+        w.filled.clear();
+        let rx = a.angel.events.subscribe();
+        watch(&a, w, rx);
+        a.angel.emit("order", json!({"code":"AB05","order":{"orderid":"E1","filledshares":"65","orderstatus":"complete"}}));
+        tokio::time::sleep(Duration::from_millis(1800)).await;
+        assert_eq!(got.lock().unwrap().len(), 2);
+        assert_eq!(watches::load("running")[0].covered, 65);
+    }
+
+    #[tokio::test]
+    async fn after_a_restart_no_stop_loss_goes_on_a_closed_position() {
+        let (a, got) = pretend("closed", 0, 0).await;
+        let mut w = filled_watch(&a, true);
+        w.arm().await;
+        assert_eq!((w.covered, got.lock().unwrap().len()), (65, 0));
+    }
+
+    #[tokio::test]
+    async fn after_a_restart_an_open_position_still_gets_its_stop_loss() {
+        let (a, got) = pretend("open", 0, 65).await;
+        let mut w = filled_watch(&a, true);
+        w.arm().await;
+        assert_eq!((w.covered, got.lock().unwrap().len()), (65, 1));
+        let saved = watches::load("open");
+        assert_eq!((saved.len(), saved[0].covered), (1, 65));
+    }
 
     #[test]
     fn stop_loss_is_always_a_limit_order_on_the_other_side() {

@@ -66,6 +66,120 @@ fn summary(code: &str, d: &Value) -> String {
     line
 }
 
+/// An order update from Kite's feed or postback, handed on as the same event an Angel One update makes.
+pub fn kite_update(client: &Angel, data: &Value) {
+    let order = crate::angel::kite::map_order(data);
+    let filled = crate::nf(&order, "filledshares") > 0.0;
+    let code = match text(data, "status").as_str() {
+        "COMPLETE" => "AB05",
+        "REJECTED" => "AB03",
+        "CANCELLED" => "AB02",
+        "TRIGGER PENDING" => "AB10",
+        "OPEN" => "AB01",
+        "UPDATE" if filled => "AB09",
+        "UPDATE" => "AB04",
+        _ => "AB09",
+    };
+    handle(
+        client,
+        &json!({"order-status": code, "orderData": order}).to_string(),
+    );
+}
+
+/// An order update from Kotak Neo's stream, handed on as the same event an Angel One update makes.
+pub fn kotak_update(client: &Angel, data: &Value) {
+    let order = crate::angel::kotak::map_order(data);
+    let code = match order["status"].as_str().unwrap_or_default() {
+        "complete" => "AB05",
+        "rejected" => "AB03",
+        "cancelled" => "AB02",
+        "trigger pending" => "AB10",
+        "open" => "AB01",
+        "modified" => "AB04",
+        _ => "AB09",
+    };
+    handle(
+        client,
+        &json!({"order-status": code, "orderData": order}).to_string(),
+    );
+}
+
+/// Kotak Neo's order stream: its own connection, opened with the session in the first message.
+pub async fn run_kotak(
+    client: Arc<Angel>,
+    mut tokens: watch::Receiver<Option<String>>,
+    connected: Arc<AtomicBool>,
+) {
+    let mut backoff = 2u64;
+    loop {
+        while tokens.borrow_and_update().is_none() {
+            if tokens.changed().await.is_err() {
+                return;
+            }
+        }
+        let url = client.urls.read().await.1.clone();
+        let Some(session) = client.session_info().await else {
+            sleep(Duration::from_secs(1)).await;
+            continue;
+        };
+        let up = |on: bool| {
+            connected.store(on, Ordering::Relaxed);
+            client.emit("ws", json!({"connected": on}));
+        };
+        let socket = match url.as_str().into_client_request() {
+            Ok(req) => tokio_tungstenite::connect_async(req).await.ok(),
+            Err(_) => None,
+        };
+        let Some((ws, _)) = socket else {
+            up(false);
+            client.emit("log", json!({"level": "warn", "text": "Live order updates could not connect to Kotak Neo. Trying again shortly."}));
+            tokio::select! { _ = sleep(Duration::from_secs(backoff)) => {} _ = tokens.changed() => {} }
+            backoff = (backoff * 2).min(30);
+            continue;
+        };
+        let (mut tx, mut rx) = ws.split();
+        // not JSON: the docs want exactly this text
+        let hello = format!(
+            "{{type:cn,Authorization:{},Sid:{},src:WEB}}",
+            session.jwt, session.feed
+        );
+        if tx.send(Message::Text(hello)).await.is_err() {
+            continue;
+        }
+        let mut ping = interval(Duration::from_secs(20));
+        let mut last_seen = Instant::now();
+        loop {
+            tokio::select! {
+                _ = ping.tick() => {
+                    if last_seen.elapsed() > Duration::from_secs(70) { break; }
+                    if tx.send(Message::Ping(Vec::new())).await.is_err() { break; }
+                }
+                m = rx.next() => match m {
+                    Some(Ok(Message::Text(t))) => {
+                        last_seen = Instant::now();
+                        let v: Value = serde_json::from_str(&t).unwrap_or_default();
+                        match v["type"].as_str() {
+                            Some("cn") => { backoff = 2; up(true); }
+                            Some("order") => kotak_update(&client, &v["data"]),
+                            _ => {}
+                        }
+                    }
+                    Some(Ok(Message::Ping(p))) => { last_seen = Instant::now(); let _ = tx.send(Message::Pong(p)).await; }
+                    Some(Ok(Message::Pong(_))) => { last_seen = Instant::now(); }
+                    Some(Ok(Message::Close(_))) | None | Some(Err(_)) => break,
+                    Some(Ok(_)) => {}
+                },
+                _ = tokens.changed() => { let _ = tx.close().await; break; }
+            }
+        }
+        up(false);
+        if tokens.borrow().is_some() {
+            sleep(Duration::from_secs(backoff)).await;
+            backoff = (backoff * 2).min(30);
+        }
+    }
+}
+
 fn handle(angel: &Angel, raw: &str) {
     let Ok(v) = serde_json::from_str::<Value>(raw) else {
         return;
