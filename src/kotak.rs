@@ -740,7 +740,7 @@ impl Angel {
         Ok(json!({"orderid": id, "_ms": t0.elapsed().as_millis() as u64}))
     }
 
-    pub async fn kotak_modify(&self, body: &Value) -> Result<Value, AppError> {
+    pub async fn kotak_modify(&self, body: &Value, protective: bool) -> Result<Value, AppError> {
         let id = s(body, "orderid");
         plain_id(&id)?;
         let after_market = s(body, "variety").eq_ignore_ascii_case("AMO");
@@ -750,8 +750,12 @@ impl Angel {
             "pt": new["pt"], "pr": new["pr"], "tp": new["tp"], "qt": new["qt"], "vd": new["rt"], "am": new["am"],
             "dq": new["dq"], "mp": "0", "dd": "NA", "os": "NEOTRADEAPI",
         });
-        self.spend(true).await?;
-        self.gates.orders.wait_first().await;
+        self.spend(protective).await?;
+        if protective {
+            self.gates.orders.wait_first().await;
+        } else {
+            self.gates.orders.wait().await;
+        }
         let v = self
             .kotak(Method::POST, "/quick/order/vr/modify", Some(&data))
             .await?;

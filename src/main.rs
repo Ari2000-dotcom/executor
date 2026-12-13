@@ -2710,6 +2710,8 @@ mod tests {
             scrip_note: Default::default(),
             tasks: Default::default(),
         });
+        // the tests of market orders sent as limits need the setting that Angel One accounts start without
+        market::set_rule(&app, market::Rule::default()).unwrap();
         (app, got)
     }
 

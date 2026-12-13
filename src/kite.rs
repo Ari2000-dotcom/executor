@@ -888,7 +888,7 @@ impl Angel {
         Ok(json!({"orderid": s(&d, "order_id"), "_ms": t0.elapsed().as_millis() as u64}))
     }
 
-    pub async fn kite_modify(&self, body: &Value) -> Result<Value, AppError> {
+    pub async fn kite_modify(&self, body: &Value, protective: bool) -> Result<Value, AppError> {
         let id = s(body, "orderid");
         order_id_ok(&id)?;
         let variety = variety_of(&s(body, "variety"))?;
@@ -911,8 +911,12 @@ impl Angel {
                 form.push(("market_protection".into(), "-1".into()));
             }
         }
-        self.spend(true).await?;
-        self.gates.orders.wait_first().await;
+        self.spend(protective).await?;
+        if protective {
+            self.gates.orders.wait_first().await;
+        } else {
+            self.gates.orders.wait().await;
+        }
         let d = self
             .kite(
                 Method::PUT,
