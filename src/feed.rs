@@ -95,7 +95,10 @@ impl FeedState {
     #[cfg(test)]
     pub fn pretend_price(&self, exchange: &str, token: &str, price: f64) {
         let t = exch_type(exchange).expect("a known exchange");
-        self.last.lock().unwrap().insert((t, token.to_string()), (price, Instant::now()));
+        self.last
+            .lock()
+            .unwrap()
+            .insert((t, token.to_string()), (price, Instant::now()));
     }
 
     pub fn ltp(&self, exchange: &str, token: &str) -> Option<f64> {
@@ -170,7 +173,10 @@ fn kite_token(key: &Key) -> Option<u32> {
 
 /// The last price of every packet in one of Kite's binary messages: (instrument token, price).
 pub fn parse_kite(b: &[u8]) -> Vec<(u32, f64)> {
-    let two = |at: usize| b.get(at..at + 2).map(|x| u16::from_be_bytes([x[0], x[1]]) as usize);
+    let two = |at: usize| {
+        b.get(at..at + 2)
+            .map(|x| u16::from_be_bytes([x[0], x[1]]) as usize)
+    };
     let mut out = vec![];
     let Some(count) = two(0) else {
         return out; // the one byte heartbeat
@@ -187,11 +193,12 @@ pub fn parse_kite(b: &[u8]) -> Vec<(u32, f64)> {
         let token = u32::from_be_bytes([p[0], p[1], p[2], p[3]]);
         let raw = i32::from_be_bytes([p[4], p[5], p[6], p[7]]) as f64;
         // the low byte of the token is the segment: currencies come with more decimal places
-        let price = raw / match token & 0xff {
-            3 => 10_000_000.0, // CDS
-            6 => 10_000.0,     // BCD
-            _ => 100.0,
-        };
+        let price = raw
+            / match token & 0xff {
+                3 => 10_000_000.0, // CDS
+                6 => 10_000.0,     // BCD
+                _ => 100.0,
+            };
         if price > 0.0 {
             out.push((token, price));
         }
@@ -228,7 +235,10 @@ pub async fn run_kite(
             sleep(Duration::from_secs(1)).await;
             continue;
         };
-        let url = format!("{}?api_key={key}&access_token={access}", crate::angel::kite::ws_base());
+        let url = format!(
+            "{}?api_key={key}&access_token={access}",
+            crate::angel::kite::ws_base()
+        );
         let up = |on: bool| {
             feed.connected.store(on, Ordering::Relaxed);
             orders_up.store(on, Ordering::Relaxed);
@@ -242,7 +252,11 @@ pub async fn run_kite(
         match connected {
             Err(e) => {
                 up(false);
-                let status = if let WsError::Http(r) = &e { r.status().as_u16() } else { 0 };
+                let status = if let WsError::Http(r) = &e {
+                    r.status().as_u16()
+                } else {
+                    0
+                };
                 client.emit("log", json!({"level": "warn", "text": if status > 0 {
                     format!("Live updates could not connect (Zerodha answered {status}). Trying again shortly.")
                 } else {
@@ -369,14 +383,29 @@ pub fn parse_kotak(frame: &[u8], dividers: &HashMap<String, f64>) -> Vec<(String
         }
         let p = &frame[at..at + size];
         at += size;
-        let word = |i: usize| p.get(i..i + 4).map(|x| u32::from_le_bytes([x[0], x[1], x[2], x[3]]));
+        let word = |i: usize| {
+            p.get(i..i + 4)
+                .map(|x| u32::from_le_bytes([x[0], x[1], x[2], x[3]]))
+        };
         let code = u16::from_le_bytes([p[2], p[3]]);
         let seg = kotak_segment(p[4]);
         let level = p[5];
-        let divider = dividers.get(seg).copied().filter(|d| *d > 0.0).unwrap_or(100.0);
+        let divider = dividers
+            .get(seg)
+            .copied()
+            .filter(|d| *d > 0.0)
+            .unwrap_or(100.0);
         let (name, raw) = if code == 7207 {
             // an index is known by its name
-            let text = p.get(66..p.len().min(87)).map(|x| String::from_utf8_lossy(x).trim_end_matches('\0').trim().to_string()).unwrap_or_default();
+            let text = p
+                .get(66..p.len().min(87))
+                .map(|x| {
+                    String::from_utf8_lossy(x)
+                        .trim_end_matches('\0')
+                        .trim()
+                        .to_string()
+                })
+                .unwrap_or_default();
             (text, word(29))
         } else if code == 7208 {
             let ltp = if level == 1 { word(21) } else { word(69) };
@@ -394,7 +423,11 @@ pub fn parse_kotak(frame: &[u8], dividers: &HashMap<String, f64>) -> Vec<(String
 }
 
 /// Kotak Neo's price feed.
-pub async fn run_kotak(client: Arc<Angel>, feed: Arc<FeedState>, mut tokens: watch::Receiver<Option<String>>) {
+pub async fn run_kotak(
+    client: Arc<Angel>,
+    feed: Arc<FeedState>,
+    mut tokens: watch::Receiver<Option<String>>,
+) {
     let mut backoff = 2u64;
     loop {
         while tokens.borrow_and_update().is_none() {
@@ -667,7 +700,12 @@ mod tests {
     fn a_kotak_price_packet_is_read_with_the_segments_divider() {
         // the worked example in Kotak's market feed guide
         let hex = "3600281c010100070010 2d0000 8026b468000000 0040e2010032000000 0000000090dc0100 77000000b005000001 0000000201000000";
-        let bytes: Vec<u8> = hex.replace(' ', "").as_bytes().chunks(2).map(|c| u8::from_str_radix(std::str::from_utf8(c).unwrap(), 16).unwrap()).collect();
+        let bytes: Vec<u8> = hex
+            .replace(' ', "")
+            .as_bytes()
+            .chunks(2)
+            .map(|c| u8::from_str_radix(std::str::from_utf8(c).unwrap(), 16).unwrap())
+            .collect();
         let got = parse_kotak(&bytes, &HashMap::new());
         assert_eq!(got, vec![("nse_cm|11536".to_string(), 1234.56)]);
     }

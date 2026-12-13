@@ -80,7 +80,10 @@ pub fn kite_update(client: &Angel, data: &Value) {
         "UPDATE" => "AB04",
         _ => "AB09",
     };
-    handle(client, &json!({"order-status": code, "orderData": order}).to_string());
+    handle(
+        client,
+        &json!({"order-status": code, "orderData": order}).to_string(),
+    );
 }
 
 /// An order update from Kotak Neo's stream, handed on as the same event an Angel One update makes.
@@ -95,11 +98,18 @@ pub fn kotak_update(client: &Angel, data: &Value) {
         "modified" => "AB04",
         _ => "AB09",
     };
-    handle(client, &json!({"order-status": code, "orderData": order}).to_string());
+    handle(
+        client,
+        &json!({"order-status": code, "orderData": order}).to_string(),
+    );
 }
 
 /// Kotak Neo's order stream: its own connection, opened with the session in the first message.
-pub async fn run_kotak(client: Arc<Angel>, mut tokens: watch::Receiver<Option<String>>, connected: Arc<AtomicBool>) {
+pub async fn run_kotak(
+    client: Arc<Angel>,
+    mut tokens: watch::Receiver<Option<String>>,
+    connected: Arc<AtomicBool>,
+) {
     let mut backoff = 2u64;
     loop {
         while tokens.borrow_and_update().is_none() {
@@ -129,7 +139,10 @@ pub async fn run_kotak(client: Arc<Angel>, mut tokens: watch::Receiver<Option<St
         };
         let (mut tx, mut rx) = ws.split();
         // not JSON: the docs want exactly this text
-        let hello = format!("{{type:cn,Authorization:{},Sid:{},src:WEB}}", session.jwt, session.feed);
+        let hello = format!(
+            "{{type:cn,Authorization:{},Sid:{},src:WEB}}",
+            session.jwt, session.feed
+        );
         if tx.send(Message::Text(hello)).await.is_err() {
             continue;
         }

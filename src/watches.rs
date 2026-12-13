@@ -27,10 +27,13 @@ fn dir() -> PathBuf {
 }
 
 fn file(account: &str, ids: &[String]) -> PathBuf {
-    let plain: String = format!("{account}-{}", ids.first().map(String::as_str).unwrap_or(""))
-        .chars()
-        .filter(|c| c.is_ascii_alphanumeric() || *c == '-')
-        .collect();
+    let plain: String = format!(
+        "{account}-{}",
+        ids.first().map(String::as_str).unwrap_or("")
+    )
+    .chars()
+    .filter(|c| c.is_ascii_alphanumeric() || *c == '-')
+    .collect();
     dir().join(format!("{plain}.json"))
 }
 
@@ -48,7 +51,9 @@ pub fn save(s: &Saved) {
         .and_then(|()| std::fs::write(&half, serde_json::to_vec(s).unwrap_or_default()))
         .and_then(|()| std::fs::rename(&half, &path));
     if let Err(e) = written {
-        tracing::warn!("A stop loss watcher could not be saved, so it would not survive a restart: {e}");
+        tracing::warn!(
+            "A stop loss watcher could not be saved, so it would not survive a restart: {e}"
+        );
     }
 }
 

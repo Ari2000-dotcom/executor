@@ -4,6 +4,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+### Bracket orders (Angel One)
+- The order ticket can send a bracket order: a limit entry with its target and stop loss in points. Executor does not send its own stop loss or exit order for a bracket position. Zerodha's iceberg, timed validity and cover orders are on the Zerodha page.
+
 ### Errors checked against the brokers' documents
 - Kotak Neo's "unexpected error" (500) on an order is treated as unclear: check before sending again, rather than as a refusal.
 - Zerodha's named errors (margin, holdings, input, order, account) are explained even when the words are new, and so are "order is completed" and the 25 changes per order limit. Chasing on Zerodha stops at 20.

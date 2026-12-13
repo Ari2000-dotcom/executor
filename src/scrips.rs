@@ -259,10 +259,30 @@ pub fn parse_kite(csv: &str, angel: &[Instr]) -> Vec<Instr> {
     let mut lines = csv.lines();
     let head = csv_fields(lines.next().unwrap_or_default().trim());
     let col = |name: &str| head.iter().position(|h| h.trim() == name);
-    let (Some(token), Some(symbol), Some(name), Some(expiry), Some(strike), Some(tick), Some(lot), Some(kind), Some(segment), Some(exchange)) = (
-        col("instrument_token"), col("tradingsymbol"), col("name"), col("expiry"), col("strike"), col("tick_size"),
-        col("lot_size"), col("instrument_type"), col("segment"), col("exchange"),
-    ) else {
+    let (
+        Some(token),
+        Some(symbol),
+        Some(name),
+        Some(expiry),
+        Some(strike),
+        Some(tick),
+        Some(lot),
+        Some(kind),
+        Some(segment),
+        Some(exchange),
+    ) = (
+        col("instrument_token"),
+        col("tradingsymbol"),
+        col("name"),
+        col("expiry"),
+        col("strike"),
+        col("tick_size"),
+        col("lot_size"),
+        col("instrument_type"),
+        col("segment"),
+        col("exchange"),
+    )
+    else {
         return vec![];
     };
     let today = Local::now().date_naive();
@@ -271,7 +291,9 @@ pub fn parse_kite(csv: &str, angel: &[Instr]) -> Vec<Instr> {
         let f = csv_fields(line.trim_end());
         let get = |i: usize| f.get(i).map(|x| x.trim()).unwrap_or("");
         let ex = get(exchange);
-        if !matches!(ex, "NSE" | "BSE" | "NFO" | "BFO" | "MCX" | "CDS" | "BCD") || get(segment) == "INDICES" {
+        if !matches!(ex, "NSE" | "BSE" | "NFO" | "BFO" | "MCX" | "CDS" | "BCD")
+            || get(segment) == "INDICES"
+        {
             continue;
         }
         let exp_date = NaiveDate::parse_from_str(get(expiry), "%Y-%m-%d").ok();
@@ -285,22 +307,40 @@ pub fn parse_kite(csv: &str, angel: &[Instr]) -> Vec<Instr> {
             _ => "",
         };
         // shares are known by their symbol; the company's name is only searched
-        let underlying = if kind.is_empty() || get(name).is_empty() { tradingsymbol } else { get(name) };
+        let underlying = if kind.is_empty() || get(name).is_empty() {
+            tradingsymbol
+        } else {
+            get(name)
+        };
         let lot: u32 = get(lot).parse().unwrap_or(1).max(1);
-        let freeze = if kind.is_empty() { 0 } else { freeze_of.get(&(ex, underlying)).copied().unwrap_or(0) };
+        let freeze = if kind.is_empty() {
+            0
+        } else {
+            freeze_of.get(&(ex, underlying)).copied().unwrap_or(0)
+        };
         out.push(Instr {
             token: get(token).to_string(),
             symbol: tradingsymbol.to_string(),
             name: underlying.to_string(),
             exchange: ex.to_string(),
-            expiry: exp_date.map(|d| d.format("%d%b%Y").to_string().to_uppercase()).unwrap_or_default(),
-            strike: if kind == "OPT" { get(strike).parse().unwrap_or(0.0) } else { 0.0 },
+            expiry: exp_date
+                .map(|d| d.format("%d%b%Y").to_string().to_uppercase())
+                .unwrap_or_default(),
+            strike: if kind == "OPT" {
+                get(strike).parse().unwrap_or(0.0)
+            } else {
+                0.0
+            },
             lot,
             tick: get(tick).parse().unwrap_or(0.05),
             kind: kind.to_string(),
             freeze,
             max_qty: max_per_order(lot, freeze),
-            hay: format!("{} {}", tradingsymbol.to_lowercase(), get(name).to_lowercase()),
+            hay: format!(
+                "{} {}",
+                tradingsymbol.to_lowercase(),
+                get(name).to_lowercase()
+            ),
             exp_date,
         });
     }
@@ -315,11 +355,17 @@ pub fn kotak_path(segment: &str) -> PathBuf {
 
 /// Today's saved files, if there are any.
 pub fn kotak_saved() -> Vec<(String, String)> {
-    ["nse_cm", "bse_cm", "nse_fo", "bse_fo", "mcx_fo", "cde_fo", "nse_com"]
-        .iter()
-        .filter(|s| fresh_today(&kotak_path(s)))
-        .filter_map(|s| std::fs::read_to_string(kotak_path(s)).ok().map(|t| (s.to_string(), t)))
-        .collect()
+    [
+        "nse_cm", "bse_cm", "nse_fo", "bse_fo", "mcx_fo", "cde_fo", "nse_com",
+    ]
+    .iter()
+    .filter(|s| fresh_today(&kotak_path(s)))
+    .filter_map(|s| {
+        std::fs::read_to_string(kotak_path(s))
+            .ok()
+            .map(|t| (s.to_string(), t))
+    })
+    .collect()
 }
 
 /// One of Kotak's segment files in the app's shape.
@@ -333,12 +379,27 @@ pub fn parse_kotak(segment: &str, csv: &str, angel: &[Instr]) -> Vec<Instr> {
     let mut lines = csv.lines();
     let head = csv_fields(lines.next().unwrap_or_default().trim());
     // the strike column is really called "dStrikePrice;"
-    let col = |name: &str| head.iter().position(|h| h.trim().trim_end_matches(';') == name);
-    let (Some(token), Some(symbol), Some(name)) = (col("pSymbol"), col("pTrdSymbol"), col("pSymbolName")) else {
+    let col = |name: &str| {
+        head.iter()
+            .position(|h| h.trim().trim_end_matches(';') == name)
+    };
+    let (Some(token), Some(symbol), Some(name)) =
+        (col("pSymbol"), col("pTrdSymbol"), col("pSymbolName"))
+    else {
         return vec![];
     };
-    let (kind_col, option, expiry, strike) = (col("pInstType"), col("pOptionType"), col("lExpiryDate"), col("dStrikePrice"));
-    let (lot_col, tick_col, desc, precision) = (col("lLotSize"), col("dTickSize"), col("pDesc"), col("lPrecision"));
+    let (kind_col, option, expiry, strike) = (
+        col("pInstType"),
+        col("pOptionType"),
+        col("lExpiryDate"),
+        col("dStrikePrice"),
+    );
+    let (lot_col, tick_col, desc, precision) = (
+        col("lLotSize"),
+        col("dTickSize"),
+        col("pDesc"),
+        col("lPrecision"),
+    );
     let freeze_col = col("lFreezeQty");
     let today = Local::now().date_naive();
     let mut out = vec![];
@@ -362,8 +423,13 @@ pub fn parse_kotak(segment: &str, csv: &str, angel: &[Instr]) -> Vec<Instr> {
         let exp_date = if kind.is_empty() || seconds <= 0 {
             None
         } else {
-            let shift = if matches!(segment, "nse_fo" | "cde_fo" | "nse_com") { 315_511_200 } else { 0 };
-            chrono::DateTime::from_timestamp(seconds + shift, 0).map(|d| (d + chrono::Duration::seconds(19_800)).date_naive())
+            let shift = if matches!(segment, "nse_fo" | "cde_fo" | "nse_com") {
+                315_511_200
+            } else {
+                0
+            };
+            chrono::DateTime::from_timestamp(seconds + shift, 0)
+                .map(|d| (d + chrono::Duration::seconds(19_800)).date_naive())
         };
         if exp_date.is_some_and(|d| d < today) {
             continue;
@@ -372,23 +438,54 @@ pub fn parse_kotak(segment: &str, csv: &str, angel: &[Instr]) -> Vec<Instr> {
         let places: i32 = get(precision).parse().unwrap_or(2);
         let scale = 10f64.powi(places.clamp(0, 7));
         let strike: f64 = get(strike).parse::<f64>().unwrap_or(0.0) / scale;
-        let underlying = if kind.is_empty() { ts.trim_end_matches("-EQ") } else { get(Some(name)) };
-        let lot: u32 = get(lot_col).parse::<f64>().map(|x| x as u32).unwrap_or(1).max(1);
-        let listed: u32 = get(freeze_col).parse::<f64>().map(|x| x.max(0.0) as u32).unwrap_or(0);
-        let freeze = if kind.is_empty() { 0 } else { freeze_of.get(underlying).copied().unwrap_or(listed) };
+        let underlying = if kind.is_empty() {
+            ts.trim_end_matches("-EQ")
+        } else {
+            get(Some(name))
+        };
+        let lot: u32 = get(lot_col)
+            .parse::<f64>()
+            .map(|x| x as u32)
+            .unwrap_or(1)
+            .max(1);
+        let listed: u32 = get(freeze_col)
+            .parse::<f64>()
+            .map(|x| x.max(0.0) as u32)
+            .unwrap_or(0);
+        let freeze = if kind.is_empty() {
+            0
+        } else {
+            freeze_of.get(underlying).copied().unwrap_or(listed)
+        };
         out.push(Instr {
             token: tk.to_string(),
             symbol: ts.to_string(),
             name: underlying.to_string(),
             exchange: exchange.to_string(),
-            expiry: exp_date.map(|d| d.format("%d%b%Y").to_string().to_uppercase()).unwrap_or_default(),
-            strike: if kind == "OPT" && strike > 0.0 { strike } else { 0.0 },
+            expiry: exp_date
+                .map(|d| d.format("%d%b%Y").to_string().to_uppercase())
+                .unwrap_or_default(),
+            strike: if kind == "OPT" && strike > 0.0 {
+                strike
+            } else {
+                0.0
+            },
             lot,
-            tick: get(tick_col).parse::<f64>().map(|t| t / scale).ok().filter(|t| *t > 0.0).unwrap_or(0.05),
+            tick: get(tick_col)
+                .parse::<f64>()
+                .map(|t| t / scale)
+                .ok()
+                .filter(|t| *t > 0.0)
+                .unwrap_or(0.05),
             kind: kind.to_string(),
             freeze,
             max_qty: max_per_order(lot, freeze),
-            hay: format!("{} {} {}", ts.to_lowercase(), get(Some(name)).to_lowercase(), get(desc).to_lowercase()),
+            hay: format!(
+                "{} {} {}",
+                ts.to_lowercase(),
+                get(Some(name)).to_lowercase(),
+                get(desc).to_lowercase()
+            ),
             exp_date,
         });
     }
@@ -400,14 +497,18 @@ pub fn parse_kotak(segment: &str, csv: &str, angel: &[Instr]) -> Vec<Instr> {
 fn contract_key(i: &Instr) -> String {
     match opt_kind(i) {
         "EQ" => format!("C|{}|{}", i.exchange, i.symbol.trim_end_matches("-EQ")),
-        kind => format!("C|{}|{}|{}|{:?}|{:.3}", i.exchange, kind, i.name, i.exp_date, i.strike),
+        kind => format!(
+            "C|{}|{}|{}|{:?}|{:.3}",
+            i.exchange, kind, i.name, i.exp_date, i.strike
+        ),
     }
 }
 
 /// The same contract in the other broker's list: the two name options and shares differently.
 pub fn same_contract<'a>(one: &Instr, list: &'a [Instr], idx: &Index) -> Option<&'a Instr> {
     // looked up, not searched for: an order is waiting
-    idx.get(&contract_key(one)).and_then(|i| list.get(*i as usize))
+    idx.get(&contract_key(one))
+        .and_then(|i| list.get(*i as usize))
 }
 
 pub type Index = std::collections::HashMap<String, u32>;
@@ -447,19 +548,39 @@ pub fn chain(all: &[Instr], under: &str, expiry: &str) -> (Vec<String>, String, 
         .iter()
         .filter(|i| i.kind.starts_with("OPT") && i.name.eq_ignore_ascii_case(under))
         .collect();
-    let mut dated: Vec<(Option<NaiveDate>, &str)> = options.iter().map(|i| (i.exp_date, i.expiry.as_str())).collect();
+    let mut dated: Vec<(Option<NaiveDate>, &str)> = options
+        .iter()
+        .map(|i| (i.exp_date, i.expiry.as_str()))
+        .collect();
     dated.sort();
     dated.dedup();
     let expiries: Vec<String> = dated.iter().map(|d| d.1.to_string()).collect();
-    let chosen = expiries.iter().find(|e| *e == expiry).or(expiries.first()).cloned().unwrap_or_default();
-    let mut rows: Vec<Instr> = options.into_iter().filter(|i| i.expiry == chosen).cloned().collect();
-    rows.sort_by(|a, b| a.strike.total_cmp(&b.strike).then_with(|| a.symbol.cmp(&b.symbol)));
+    let chosen = expiries
+        .iter()
+        .find(|e| *e == expiry)
+        .or(expiries.first())
+        .cloned()
+        .unwrap_or_default();
+    let mut rows: Vec<Instr> = options
+        .into_iter()
+        .filter(|i| i.expiry == chosen)
+        .cloned()
+        .collect();
+    rows.sort_by(|a, b| {
+        a.strike
+            .total_cmp(&b.strike)
+            .then_with(|| a.symbol.cmp(&b.symbol))
+    });
     (expiries, chosen, rows)
 }
 
 /// Every underlying that has options, in name order.
 pub fn underlyings(all: &[Instr]) -> Vec<&str> {
-    let mut names: Vec<&str> = all.iter().filter(|i| i.kind.starts_with("OPT")).map(|i| i.name.as_str()).collect();
+    let mut names: Vec<&str> = all
+        .iter()
+        .filter(|i| i.kind.starts_with("OPT"))
+        .map(|i| i.name.as_str())
+        .collect();
     names.sort_unstable();
     names.dedup();
     names
@@ -498,13 +619,21 @@ mod tests {
         let kite = parse_kite(csv, &[]);
         assert_eq!(kite.len(), 2); // the index is not tradable
         assert_eq!((kite[0].name.as_str(), kite[0].lot), ("INFY", 1));
-        assert_eq!((kite[1].expiry.as_str(), kite[1].strike), ("31DEC2099", 9500.0));
+        assert_eq!(
+            (kite[1].expiry.as_str(), kite[1].strike),
+            ("31DEC2099", 9500.0)
+        );
         assert_eq!(opt_kind(&kite[1]), "CE");
         let mut angel = kite[1].clone();
         angel.symbol = "NIFTY31DEC999500CE".into();
         angel.token = "1".into();
         angel.freeze = 1801;
-        assert_eq!(same_contract(&angel, &kite, &build_index(&kite)).unwrap().symbol, "NIFTY99DEC9500CE");
+        assert_eq!(
+            same_contract(&angel, &kite, &build_index(&kite))
+                .unwrap()
+                .symbol,
+            "NIFTY99DEC9500CE"
+        );
         assert_eq!(parse_kite(csv, &[angel])[1].max_qty, 1800);
     }
 
@@ -517,7 +646,16 @@ mod tests {
         let got = parse_kotak("nse_fo", &csv, &[]);
         assert_eq!(got.len(), 1);
         let i = &got[0];
-        assert_eq!((i.exchange.as_str(), i.strike, i.lot, i.tick, i.expiry.as_str()), ("NFO", 9500.0, 75, 0.05, "31DEC2099"));
+        assert_eq!(
+            (
+                i.exchange.as_str(),
+                i.strike,
+                i.lot,
+                i.tick,
+                i.expiry.as_str()
+            ),
+            ("NFO", 9500.0, 75, 0.05, "31DEC2099")
+        );
         assert_eq!(opt_kind(i), "CE");
     }
 

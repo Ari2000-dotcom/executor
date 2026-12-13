@@ -36,7 +36,11 @@ impl Money {
 
     /// Whether an order has done anything since `when`.
     pub fn changed_since(&self, when: Instant) -> bool {
-        self.inner.lock().unwrap().changed.is_some_and(|c| c >= when)
+        self.inner
+            .lock()
+            .unwrap()
+            .changed
+            .is_some_and(|c| c >= when)
     }
 
     /// The funds, only if they were asked for after the last change and not long ago.

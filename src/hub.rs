@@ -10,13 +10,13 @@
 //! - `/api/multi/place` sends one order to several accounts at once; `/api/multi/positions` reads them all.
 //! - `/api/squareoff` says, after 3:25 PM, which accounts still hold something.
 
-use crate::basket;
-use crate::money;
-use crate::screener;
 use crate::accounts::{self, AccountCfg};
 use crate::angel::{kite, Angel, Broker, Creds};
+use crate::basket;
 use crate::errors::AppError;
+use crate::money;
 use crate::proxy::{Proxy, ProxyCfg};
+use crate::screener;
 use crate::{feed, ok, orderws, risk, scrips, App, R};
 use axum::{
     body::Body,
@@ -60,7 +60,9 @@ impl Default for KiteList {
         Self {
             scrips: Arc::default(),
             index: Arc::default(),
-            note: Arc::new(RwLock::new("Log in to Zerodha to load its instrument list".into())),
+            note: Arc::new(RwLock::new(
+                "Log in to Zerodha to load its instrument list".into(),
+            )),
             loaded: Arc::default(),
         }
     }
@@ -74,7 +76,9 @@ impl Default for Shared {
             scrip_note: Arc::new(RwLock::new("Loading the instrument list".into())),
             kite: KiteList::default(),
             kotak: KiteList {
-                note: Arc::new(RwLock::new("Log in to Kotak Neo to load its instrument list".into())),
+                note: Arc::new(RwLock::new(
+                    "Log in to Kotak Neo to load its instrument list".into(),
+                )),
                 ..Default::default()
             },
         }
@@ -122,7 +126,11 @@ pub fn main_cfg() -> AccountCfg {
 }
 
 /// Reads Zerodha's list once a day, using whichever Zerodha account is logged in.
-async fn load_kite_list(client: Arc<Angel>, shared: Shared, mut tokens: watch::Receiver<Option<String>>) {
+async fn load_kite_list(
+    client: Arc<Angel>,
+    shared: Shared,
+    mut tokens: watch::Receiver<Option<String>>,
+) {
     loop {
         {
             let mut loaded = shared.kite.loaded.lock().await;
@@ -132,8 +140,12 @@ async fn load_kite_list(client: Arc<Angel>, shared: Shared, mut tokens: watch::R
                 let csv = if scrips::kite_fresh() {
                     std::fs::read_to_string(scrips::kite_path()).map_err(|e| e.to_string())
                 } else {
-                    *shared.kite.note.write().await = "Loading the instrument list from Zerodha".into();
-                    client.kite_instrument_csv().await.map_err(|e| format!("{}. {}", e.title, e.message))
+                    *shared.kite.note.write().await =
+                        "Loading the instrument list from Zerodha".into();
+                    client
+                        .kite_instrument_csv()
+                        .await
+                        .map_err(|e| format!("{}. {}", e.title, e.message))
                 };
                 match csv {
                     Ok(csv) => {
@@ -152,16 +164,23 @@ async fn load_kite_list(client: Arc<Angel>, shared: Shared, mut tokens: watch::R
                         let list = scrips::parse_kite(&csv, &angel);
                         if list.is_empty() {
                             let _ = std::fs::remove_file(scrips::kite_path());
-                            *shared.kite.note.write().await = "Zerodha's instrument list could not be read".into();
+                            *shared.kite.note.write().await =
+                                "Zerodha's instrument list could not be read".into();
                         } else {
-                            tracing::info!("Zerodha instrument list ready: {} contracts", list.len());
+                            tracing::info!(
+                                "Zerodha instrument list ready: {} contracts",
+                                list.len()
+                            );
                             *shared.kite.index.write().await = Arc::new(scrips::build_index(&list));
                             *shared.kite.scrips.write().await = Arc::new(list);
                             shared.kite.note.write().await.clear();
                             *loaded = Some(today);
                         }
                     }
-                    Err(e) => *shared.kite.note.write().await = format!("Instrument search is not available: {e}"),
+                    Err(e) => {
+                        *shared.kite.note.write().await =
+                            format!("Instrument search is not available: {e}")
+                    }
                 }
             }
         }
@@ -173,7 +192,11 @@ async fn load_kite_list(client: Arc<Angel>, shared: Shared, mut tokens: watch::R
 }
 
 /// Reads Kotak's instrument files once a day, using whichever Kotak account is logged in.
-async fn load_kotak_list(client: Arc<Angel>, shared: Shared, mut tokens: watch::Receiver<Option<String>>) {
+async fn load_kotak_list(
+    client: Arc<Angel>,
+    shared: Shared,
+    mut tokens: watch::Receiver<Option<String>>,
+) {
     loop {
         {
             let mut loaded = shared.kotak.loaded.lock().await;
@@ -182,7 +205,8 @@ async fn load_kotak_list(client: Arc<Angel>, shared: Shared, mut tokens: watch::
             let mut files = scrips::kotak_saved();
             if *loaded != Some(today) && (logged_in || !files.is_empty()) {
                 if files.len() < 4 && logged_in {
-                    *shared.kotak.note.write().await = "Loading the instrument list from Kotak Neo".into();
+                    *shared.kotak.note.write().await =
+                        "Loading the instrument list from Kotak Neo".into();
                     match client.kotak_instrument_files().await {
                         Ok(fresh) => {
                             let _ = std::fs::create_dir_all("data");
@@ -191,7 +215,12 @@ async fn load_kotak_list(client: Arc<Angel>, shared: Shared, mut tokens: watch::
                             }
                             files = fresh;
                         }
-                        Err(e) => *shared.kotak.note.write().await = format!("Instrument search is not available: {}. {}", e.title, e.message),
+                        Err(e) => {
+                            *shared.kotak.note.write().await = format!(
+                                "Instrument search is not available: {}. {}",
+                                e.title, e.message
+                            )
+                        }
                     }
                 }
                 // the freeze quantities come from the Angel One list, so give that a moment to arrive
@@ -202,7 +231,10 @@ async fn load_kotak_list(client: Arc<Angel>, shared: Shared, mut tokens: watch::
                     tokio::time::sleep(Duration::from_secs(1)).await;
                 }
                 let angel = shared.scrips.read().await.clone();
-                let list: Vec<scrips::Instr> = files.iter().flat_map(|(seg, text)| scrips::parse_kotak(seg, text, &angel)).collect();
+                let list: Vec<scrips::Instr> = files
+                    .iter()
+                    .flat_map(|(seg, text)| scrips::parse_kotak(seg, text, &angel))
+                    .collect();
                 if !list.is_empty() {
                     tracing::info!("Kotak Neo instrument list ready: {} contracts", list.len());
                     *shared.kotak.index.write().await = Arc::new(scrips::build_index(&list));
@@ -225,14 +257,23 @@ async fn load_kotak_list(client: Arc<Angel>, shared: Shared, mut tokens: watch::
 /// Keeps connections to the brokers open, so an order does not spend time making one. Per broker, as many as
 /// there are logged in accounts, up to WARM_CONNECTIONS (50; 0 turns this off).
 async fn keep_warm(hub: std::sync::Weak<Hub>) {
-    let most: usize = std::env::var("WARM_CONNECTIONS").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(50);
+    let most: usize = std::env::var("WARM_CONNECTIONS")
+        .ok()
+        .and_then(|v| v.trim().parse().ok())
+        .unwrap_or(50);
     if most == 0 {
         return;
     }
     loop {
         tokio::time::sleep(Duration::from_secs(20)).await;
         let Some(h) = hub.upgrade() else { return };
-        let apps: Vec<Arc<App>> = h.list.read().await.values().map(|e| e.app.clone()).collect();
+        let apps: Vec<Arc<App>> = h
+            .list
+            .read()
+            .await
+            .values()
+            .map(|e| e.app.clone())
+            .collect();
         drop(h);
         let mut chosen: HashMap<&'static str, Vec<Arc<App>>> = HashMap::new();
         for app in apps {
@@ -266,9 +307,21 @@ pub fn start_app(id: String, cfg: AccountCfg, shared: &Shared) -> Arc<App> {
     let kite = broker == Broker::Kite;
     // which instrument list this account reads
     let (scrips, index, note) = match broker {
-        Broker::Angel => (shared.scrips.clone(), shared.index.clone(), shared.scrip_note.clone()),
-        Broker::Kite => (shared.kite.scrips.clone(), shared.kite.index.clone(), shared.kite.note.clone()),
-        Broker::Kotak => (shared.kotak.scrips.clone(), shared.kotak.index.clone(), shared.kotak.note.clone()),
+        Broker::Angel => (
+            shared.scrips.clone(),
+            shared.index.clone(),
+            shared.scrip_note.clone(),
+        ),
+        Broker::Kite => (
+            shared.kite.scrips.clone(),
+            shared.kite.index.clone(),
+            shared.kite.note.clone(),
+        ),
+        Broker::Kotak => (
+            shared.kotak.scrips.clone(),
+            shared.kotak.index.clone(),
+            shared.kotak.note.clone(),
+        ),
     };
     let app = Arc::new(App {
         id,
@@ -305,13 +358,22 @@ pub fn start_app(id: String, cfg: AccountCfg, shared: &Shared) -> Arc<App> {
         };
         vec![
             restore,
-            tokio::spawn(feed::run_kite(angel.clone(), app.feed.clone(), ws_up, token_rx.clone())),
+            tokio::spawn(feed::run_kite(
+                angel.clone(),
+                app.feed.clone(),
+                ws_up,
+                token_rx.clone(),
+            )),
             tokio::spawn(load_kite_list(angel.clone(), shared.clone(), token_rx)),
         ]
     } else if broker == Broker::Kotak {
         vec![
             tokio::spawn(orderws::run_kotak(angel.clone(), token_rx.clone(), ws_up)),
-            tokio::spawn(feed::run_kotak(angel.clone(), app.feed.clone(), token_rx.clone())),
+            tokio::spawn(feed::run_kotak(
+                angel.clone(),
+                app.feed.clone(),
+                token_rx.clone(),
+            )),
             tokio::spawn(load_kotak_list(angel.clone(), shared.clone(), token_rx)),
         ]
     } else {
@@ -449,7 +511,10 @@ pub fn router() -> Router<Arc<Hub>> {
 // ------------------------------------------------------------------ Zerodha login
 
 async fn app_of(h: &Hub, id: Option<&String>) -> Result<Arc<App>, AppError> {
-    let id = id.map(String::as_str).filter(|x| !x.is_empty()).unwrap_or("main");
+    let id = id
+        .map(String::as_str)
+        .filter(|x| !x.is_empty())
+        .unwrap_or("main");
     h.list
         .read()
         .await
@@ -459,8 +524,16 @@ async fn app_of(h: &Hub, id: Option<&String>) -> Result<Arc<App>, AppError> {
 }
 
 fn page(title: &str, message: &str, go_back: bool) -> Response {
-    let safe = |t: &str| t.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
-    let back = if go_back { "<meta http-equiv=\"refresh\" content=\"1; url=/\">" } else { "" };
+    let safe = |t: &str| {
+        t.replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;")
+    };
+    let back = if go_back {
+        "<meta http-equiv=\"refresh\" content=\"1; url=/\">"
+    } else {
+        ""
+    };
     Html(format!(
         "<!doctype html>{back}<meta charset=\"utf-8\"><title>Executor</title><body style=\"font:15px Segoe UI,sans-serif;background:#1f1f1f;color:#ddd;padding:40px\"><h2>{}</h2><p>{}</p><p><a style=\"color:#4c9aff\" href=\"/\">Back to Executor</a></p></body>",
         safe(title),
@@ -470,30 +543,50 @@ fn page(title: &str, message: &str, go_back: bool) -> Response {
 }
 
 /// Sends the browser to Zerodha's own login page for one account.
-async fn kite_login(State(h): State<Arc<Hub>>, Query(q): Query<HashMap<String, String>>) -> Response {
+async fn kite_login(
+    State(h): State<Arc<Hub>>,
+    Query(q): Query<HashMap<String, String>>,
+) -> Response {
     let app = match app_of(&h, q.get("account")).await {
         Ok(a) => a,
         Err(e) => return e.into_response(),
     };
-    match app.angel.api_key().await.filter(|k| app.angel.is_kite() && k.chars().all(|c| c.is_ascii_alphanumeric())) {
+    match app
+        .angel
+        .api_key()
+        .await
+        .filter(|k| app.angel.is_kite() && k.chars().all(|c| c.is_ascii_alphanumeric()))
+    {
         Some(key) => Redirect::temporary(&kite::login_url(&key, &app.id)).into_response(),
-        None => page("Zerodha login", "This account has no Kite API key yet. Press Log in in Executor first.", false),
+        None => page(
+            "Zerodha login",
+            "This account has no Kite API key yet. Press Log in in Executor first.",
+            false,
+        ),
     }
 }
 
 /// Where Zerodha sends the browser after the login. This address is the app's "redirect URL" on kite.trade.
-async fn kite_callback(State(h): State<Arc<Hub>>, Query(q): Query<HashMap<String, String>>) -> Response {
+async fn kite_callback(
+    State(h): State<Arc<Hub>>,
+    Query(q): Query<HashMap<String, String>>,
+) -> Response {
     let app = match app_of(&h, q.get("account")).await {
         Ok(a) => a,
         Err(e) => return e.into_response(),
     };
     let token = q.get("request_token").cloned().unwrap_or_default();
     if !app.angel.is_kite() || token.is_empty() {
-        return page("Zerodha login did not finish", "Zerodha sent no request token. Try logging in again.", false);
+        return page(
+            "Zerodha login did not finish",
+            "Zerodha sent no request token. Try logging in again.",
+            false,
+        );
     }
     match app.angel.kite_finish(&token).await {
         Ok(()) => {
-            app.angel.emit("log", json!({"level":"ok","text":"Logged in to Zerodha."}));
+            app.angel
+                .emit("log", json!({"level":"ok","text":"Logged in to Zerodha."}));
             page("Logged in to Zerodha", "Taking you back to Executor.", true)
         }
         Err(e) => page(&e.title, &format!("{} {}", e.message, e.hint), false),
@@ -504,13 +597,31 @@ async fn kite_callback(State(h): State<Arc<Hub>>, Query(q): Query<HashMap<String
 /// proves it came from Zerodha. While the live feed is up it already reports the same, so this is the backup.
 async fn kite_postback(State(h): State<Arc<Hub>>, Json(b): Json<Value>) -> Response {
     let user = crate::txt(&b, "user_id");
-    let apps: Vec<Arc<App>> = h.list.read().await.values().map(|e| e.app.clone()).collect();
+    let apps: Vec<Arc<App>> = h
+        .list
+        .read()
+        .await
+        .values()
+        .map(|e| e.app.clone())
+        .collect();
     for app in apps {
-        if !app.angel.is_kite() || app.angel.session_info().await.is_none_or(|s| s.client != user) {
+        if !app.angel.is_kite()
+            || app
+                .angel
+                .session_info()
+                .await
+                .is_none_or(|s| s.client != user)
+        {
             continue;
         }
-        let Some(secret) = app.angel.api_secret().await else { continue };
-        let expected = kite::sha256_hex(&format!("{}{}{secret}", crate::txt(&b, "order_id"), crate::txt(&b, "order_timestamp")));
+        let Some(secret) = app.angel.api_secret().await else {
+            continue;
+        };
+        let expected = kite::sha256_hex(&format!(
+            "{}{}{secret}",
+            crate::txt(&b, "order_id"),
+            crate::txt(&b, "order_timestamp")
+        ));
         if expected != crate::txt(&b, "checksum") {
             return StatusCode::FORBIDDEN.into_response();
         }
@@ -526,7 +637,10 @@ async fn kite_postback(State(h): State<Arc<Hub>>, Json(b): Json<Value>) -> Respo
 
 /// The broker and instrument an order was written for, found by its symbol.
 async fn written_for(shared: &Shared, order: &Value) -> Option<(Broker, scrips::Instr)> {
-    let (ex, symbol) = (crate::txt(order, "exchange"), crate::txt(order, "tradingsymbol"));
+    let (ex, symbol) = (
+        crate::txt(order, "exchange"),
+        crate::txt(order, "tradingsymbol"),
+    );
     for (broker, list, index) in [
         (Broker::Angel, &shared.scrips, &shared.index),
         (Broker::Kite, &shared.kite.scrips, &shared.kite.index),
@@ -542,8 +656,14 @@ async fn written_for(shared: &Shared, order: &Value) -> Option<(Broker, scrips::
 }
 
 /// Renames the order's instrument for an account of the other broker.
-async fn translate(app: &App, source: Option<&(Broker, scrips::Instr)>, order: &mut Value) -> Result<(), AppError> {
-    let Some((broker, one)) = source else { return Ok(()) };
+async fn translate(
+    app: &App,
+    source: Option<&(Broker, scrips::Instr)>,
+    order: &mut Value,
+) -> Result<(), AppError> {
+    let Some((broker, one)) = source else {
+        return Ok(());
+    };
     if *broker == app.angel.broker {
         return Ok(());
     }
@@ -699,13 +819,17 @@ async fn upsert(State(h): State<Arc<Hub>>, Json(mut b): Json<AccountCfg>) -> R {
         return Err(AppError::input("The PIN is empty."));
     }
     if broker == Broker::Kite && b.api_secret.is_empty() {
-        return Err(AppError::input("The API secret is empty. Paste it from your app on kite.trade."));
+        return Err(AppError::input(
+            "The API secret is empty. Paste it from your app on kite.trade.",
+        ));
     }
     // Two accounts must not be the same client code: they would fight over one login and one order feed.
-    if let Some(other) = list
-        .values()
-        .find(|e| e.cfg.id != b.id && !e.cfg.client.is_empty() && e.cfg.client == b.client && Broker::parse(&e.cfg.broker) == broker)
-    {
+    if let Some(other) = list.values().find(|e| {
+        e.cfg.id != b.id
+            && !e.cfg.client.is_empty()
+            && e.cfg.client == b.client
+            && Broker::parse(&e.cfg.broker) == broker
+    }) {
         return Err(AppError::input(format!(
             "Client code {} is already added as \"{}\".",
             b.client, other.cfg.label
@@ -856,10 +980,20 @@ async fn multi_place(State(h): State<Arc<Hub>>, Json(b): Json<MultiPlace>) -> R 
         }));
     }
     let sent = results.iter().filter(|r| r["ok"] == true).count();
-    let slowest = |key: &str| results.iter().filter_map(|r| r[key].as_f64()).fold(0.0, f64::max);
+    let slowest = |key: &str| {
+        results
+            .iter()
+            .filter_map(|r| r[key].as_f64())
+            .fold(0.0, f64::max)
+    };
     let (ours, all) = (slowest("handed_ms"), slowest("done_ms"));
-    tracing::info!("order to {} account(s): handed to the brokers within {ours} ms, last reply after {all} ms", results.len());
-    ok(json!({"results": results, "sent": sent, "failed": results.len() - sent, "our_ms": ours, "all_ms": all}))
+    tracing::info!(
+        "order to {} account(s): handed to the brokers within {ours} ms, last reply after {all} ms",
+        results.len()
+    );
+    ok(
+        json!({"results": results, "sent": sent, "failed": results.len() - sent, "our_ms": ours, "all_ms": all}),
+    )
 }
 
 #[derive(Deserialize)]
@@ -896,7 +1030,9 @@ async fn basket_to_accounts(h: Arc<Hub>, b: MultiBasket, send: bool) -> R {
         let list = h.list.read().await;
         for id in &ids {
             let Some(e) = list.get(id) else {
-                return Err(AppError::input(format!("There is no account called \"{id}\".")));
+                return Err(AppError::input(format!(
+                    "There is no account called \"{id}\"."
+                )));
             };
             jobs.push((id.clone(), e.cfg.label.clone(), e.app.clone()));
         }
@@ -1227,10 +1363,25 @@ mod tests {
         assert_eq!(r["data"]["failed"], 2);
         // a basket answers for each account too, and a typo there sends nothing either
         for path in ["/api/multi/basket_check", "/api/multi/basket"] {
-            let r = call(&app, "POST", path, Some(json!({"accounts":["a","b"],"orders":[order, order]}))).await;
+            let r = call(
+                &app,
+                "POST",
+                path,
+                Some(json!({"accounts":["a","b"],"orders":[order, order]})),
+            )
+            .await;
             let res = r["data"]["results"].as_array().unwrap();
-            assert!(res.len() == 2 && res.iter().all(|x| x["ok"] == false), "{r}");
-            let r = call(&app, "POST", path, Some(json!({"accounts":["a","zzz"],"orders":[order]}))).await;
+            assert!(
+                res.len() == 2 && res.iter().all(|x| x["ok"] == false),
+                "{r}"
+            );
+            let r = call(
+                &app,
+                "POST",
+                path,
+                Some(json!({"accounts":["a","zzz"],"orders":[order]})),
+            )
+            .await;
             assert_eq!(r["ok"], false);
         }
         // a typo sends nothing at all

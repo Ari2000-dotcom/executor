@@ -61,6 +61,12 @@ export default function TradePage(props: {
   const [slGap, setSlGap] = createSignal(loadSl().gap);
   // Zerodha and Kotak Neo: an after market order, for when the market is shut
   const [amo, setAmo] = createSignal(false);
+  // Angel One: a bracket order, a limit entry carrying its own target and stop loss in points
+  const [bo, setBo] = createSignal(false);
+  const [boTarget, setBoTarget] = createSignal("");
+  const [boStop, setBoStop] = createSignal("");
+  const angel = !isKite && !isKotak;
+  const bracket = () => angel && bo();
   let box!: HTMLDivElement;
   // ---- several accounts: one order, sent to each chosen account through its own login and proxy
   const accountsQ = useAccounts();
@@ -99,7 +105,7 @@ export default function TradePage(props: {
 
   /** done with this contract: an empty ticket again */
   const clear = () => {
-    setSel(null); localStorage.removeItem("ex-sel" + brokerSuffix); setQ(""); setMargin(""); setFormErr(null); setSlOn(false); setSlPrice("");
+    setSel(null); localStorage.removeItem("ex-sel" + brokerSuffix); setQ(""); setMargin(""); setFormErr(null); setSlOn(false); setSlPrice(""); setBo(false); setBoTarget(""); setBoStop("");
     setD((x) => ({ ...x, lots: "1", price: "", trig: "", tag: "" }));
   };
   // the panels beside the ticket can be put away
@@ -141,6 +147,7 @@ export default function TradePage(props: {
       exchange: s.exchange, tradingsymbol: s.symbol, symboltoken: s.token,
       transactiontype: x.side === 0 ? "BUY" : "SELL", ordertype: OTYPES[x.otype], producttype: pairs()[Math.min(x.product, 1)][1],
       duration: x.validity === 0 ? "DAY" : "IOC", quantity: units(), price: x.price, triggerprice: x.trig, ordertag: x.tag,
+      ...(bracket() ? { producttype: "BO", ordertype: "LIMIT", duration: "DAY", squareoff: boTarget(), stoploss: boStop() } : {}),
       ...((isKite || isKotak) && amo() ? { amo: true } : {}),
     };
   });
@@ -295,6 +302,7 @@ export default function TradePage(props: {
           {accounts ? `\n\nTo ${accounts.length} accounts:\n` + accounts.slice(0, 10).map((id) => `${nameOf(id)}: ${unitsFor(id)} units (${lotsFor(id)} lots)`).join("\n") + (accounts.length > 10 ? `\nand ${accounts.length - 10} more, ${accounts.reduce((n, id) => n + unitsFor(id), 0)} units in all` : "") : ""}
           {parts.length > 1 && !accounts ? `\nSent as ${parts.length} orders: ${parts.join(" + ")} (exchange limit ${max()} per order)` : ""}
           {sl ? `\nThen the moment it fills: stop loss limit, trigger ${inr(num(sl.trigger))}, limit ${inr(num(sl.price))}, for the filled quantity` : ""}
+          {o.producttype === "BO" ? `\nBracket order: target ${String(o.squareoff)} points, stop loss ${String(o.stoploss)} points from your price` : ""}
           {o.amo ? "\nAfter market order: it goes to the exchange when the market opens" : ""}
           {"\n\n"}<span class="text-muted">{o.amo ? "This is queued with the broker." : "This goes straight to the exchange."}</span>
         </>} />
@@ -411,11 +419,25 @@ export default function TradePage(props: {
 
           <div class="flex items-center justify-between gap-3">
             <label class="flex cursor-pointer items-center gap-2 text-[13px] font-medium text-bright" title="Placed the moment your entry fills, for exactly the quantity that filled">
-              <input type="checkbox" checked={slOn()} onChange={(e) => { setSlOn(e.currentTarget.checked); setFormErr(null); }} />
+              <input type="checkbox" checked={slOn()} disabled={bracket()} onChange={(e) => { setSlOn(e.currentTarget.checked); setFormErr(null); }} />
               Stop loss
             </label>
             <input class="h-[26px] w-[160px] rounded-md border border-line-strong bg-field px-2 text-[12px] text-bright outline-none placeholder:text-muted focus:border-focus" value={d().tag} maxlength={19} aria-label="Tag" placeholder="Tag (optional)" onInput={(e) => set({ tag: e.currentTarget.value })} />
           </div>
+
+          <Show when={angel}>
+            <label class="flex cursor-pointer items-center gap-2 text-[13px]" title="Angel One's bracket order. The entry is a limit order; the target and stop loss go with it">
+              <input type="checkbox" checked={bo()} onChange={(e) => { const on = e.currentTarget.checked; setBo(on); setFormErr(null); if (on) { setSlOn(false); set({ otype: 1, validity: 0 }); } }} />
+              Bracket order (target and stop loss with the entry)
+            </label>
+            <Show when={bo()}>
+              <div class="grid grid-cols-2 gap-2 rounded-md border border-line bg-raised p-2">
+                <div><span class="label">Target (points)</span><NumBox label="Bracket target in points" value={boTarget()} onChange={setBoTarget} step={1} placeholder="e.g. 20" /></div>
+                <div><span class="label">Stop loss (points)</span><NumBox label="Bracket stop loss in points" value={boStop()} onChange={setBoStop} step={1} placeholder="e.g. 10" /></div>
+                <p class="col-span-2 text-[11px] text-muted">Points from your price. Angel One may refuse bracket orders for an account, and closes them itself at 3:10 pm.</p>
+              </div>
+            </Show>
+          </Show>
 
           <Show when={isKite || isKotak}>
             <label class="flex cursor-pointer items-center gap-2 text-[13px]" title="For when the market is shut: The broker holds the order and sends it when the market opens">

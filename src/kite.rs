@@ -73,7 +73,11 @@ pub fn kite_error(http: u16, kind: &str, message: &str) -> AppError {
         );
     }
     // These mean Kite could not hear back from its own order system: the order may be there.
-    if matches!(kind, "NetworkException" | "DataException" | "GeneralException") || (502..=504).contains(&http) {
+    if matches!(
+        kind,
+        "NetworkException" | "DataException" | "GeneralException"
+    ) || (502..=504).contains(&http)
+    {
         let mut e = AppError::new(
             503,
             "BROKER_DOWN",
@@ -85,15 +89,31 @@ pub fn kite_error(http: u16, kind: &str, message: &str) -> AppError {
         return e;
     }
     let mut e = words(AppError::from_broker("", message));
-    e.code = if kind.is_empty() { "KITE".into() } else { kind.into() };
+    e.code = if kind.is_empty() {
+        "KITE".into()
+    } else {
+        kind.into()
+    };
     // words not recognised: the kind of error Kite names still says what sort of thing went wrong
     if AppError::from_broker("", message).title == crate::errors::UNKNOWN {
         let known = match kind {
             "MarginException" => Some(("Not enough money", "Lower the quantity or add funds.")),
-            "HoldingException" => Some(("Not enough shares to sell", "Check Holdings and the quantity.")),
-            "InputException" => Some(("Zerodha did not accept the order details", "Check the quantity, price, product and order type.")),
-            "OrderException" => Some(("Zerodha refused the order", "Read the reason below and check the Orders page.")),
-            "UserException" => Some(("Zerodha refused this account", "Check the account in the Kite app.")),
+            "HoldingException" => Some((
+                "Not enough shares to sell",
+                "Check Holdings and the quantity.",
+            )),
+            "InputException" => Some((
+                "Zerodha did not accept the order details",
+                "Check the quantity, price, product and order type.",
+            )),
+            "OrderException" => Some((
+                "Zerodha refused the order",
+                "Read the reason below and check the Orders page.",
+            )),
+            "UserException" => Some((
+                "Zerodha refused this account",
+                "Check the account in the Kite app.",
+            )),
             _ => None,
         };
         if let Some((title, hint)) = known {
@@ -102,7 +122,11 @@ pub fn kite_error(http: u16, kind: &str, message: &str) -> AppError {
             e.message = message.to_string();
         }
     }
-    if http == 428 || message.to_lowercase().contains("authorisation at depository") {
+    if http == 428
+        || message
+            .to_lowercase()
+            .contains("authorisation at depository")
+    {
         e.code = "KITE_AUTHORISE".into();
         e.title = "Shares need authorisation before selling".into();
         e.message = message.to_string();
@@ -185,7 +209,9 @@ pub fn map_order(o: &Value) -> Value {
 }
 
 pub fn map_trade(t: &Value) -> Value {
-    let qty = num(t, "quantity").or_else(|| num(t, "filled")).unwrap_or(0.0);
+    let qty = num(t, "quantity")
+        .or_else(|| num(t, "filled"))
+        .unwrap_or(0.0);
     let price = num(t, "average_price").unwrap_or(0.0);
     let when = s(t, "fill_timestamp");
     json!({
@@ -203,7 +229,11 @@ pub fn map_position(p: &Value) -> Value {
     let net = f("quantity");
     let overnight = f("overnight_quantity");
     let average = f("average_price");
-    let mult = if f("multiplier") > 0.0 { f("multiplier") } else { 1.0 };
+    let mult = if f("multiplier") > 0.0 {
+        f("multiplier")
+    } else {
+        1.0
+    };
     json!({
         "exchange": s(p, "exchange"), "tradingsymbol": s(p, "tradingsymbol"), "symboltoken": s(p, "instrument_token"),
         "producttype": product_from(&s(p, "product")),
@@ -276,7 +306,10 @@ pub fn map_gtt(g: &Value) -> Value {
     let orders = g["orders"].as_array().cloned().unwrap_or_default();
     let triggers = c["trigger_values"].as_array().cloned().unwrap_or_default();
     let two = s(g, "type") == "two-leg" && orders.len() == 2 && triggers.len() == 2;
-    let side = orders.first().map(|o| s(o, "transaction_type")).unwrap_or_default();
+    let side = orders
+        .first()
+        .map(|o| s(o, "transaction_type"))
+        .unwrap_or_default();
     let (main, stop) = match (two, side.as_str()) {
         (true, "SELL") => (1, Some(0)),
         (true, _) => (0, Some(1)),
@@ -318,7 +351,11 @@ pub fn gtt_form(rule: &Value, last_price: f64) -> Vec<(String, String)> {
         let target = (f("triggerprice"), f("price"));
         let stop = (f("stoplosstriggerprice"), f("stoplossprice"));
         // trigger_values go lowest first, and the orders follow the same order
-        let (low, high) = if target.0 < stop.0 { (target, stop) } else { (stop, target) };
+        let (low, high) = if target.0 < stop.0 {
+            (target, stop)
+        } else {
+            (stop, target)
+        };
         (json!([low.0, high.0]), json!([order(low.1), order(high.1)]))
     } else {
         (json!([f("triggerprice")]), json!([order(f("price"))]))
@@ -355,7 +392,10 @@ fn order_id_ok(id: &str) -> Result<(), AppError> {
 
 /// Kite's tag: letters and digits, at most 20.
 fn tag_of(t: &str) -> String {
-    t.chars().filter(char::is_ascii_alphanumeric).take(20).collect()
+    t.chars()
+        .filter(char::is_ascii_alphanumeric)
+        .take(20)
+        .collect()
 }
 
 /// The form for POST /orders/:variety from an order already checked by `build_place`.
@@ -433,10 +473,21 @@ const ALLOWED: &[(&str, &str)] = &[
 
 pub fn allowed(method: &str, path: &str) -> bool {
     let parts: Vec<&str> = path.split('/').collect();
-    let clean = |p: &str| !p.is_empty() && p != "." && p != ".." && p.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+    let clean = |p: &str| {
+        !p.is_empty()
+            && p != "."
+            && p != ".."
+            && p.chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    };
     ALLOWED.iter().any(|(m, pattern)| {
         let want: Vec<&str> = pattern.split('/').collect();
-        *m == method && want.len() == parts.len() && want.iter().zip(&parts).all(|(w, p)| if *w == "*" { clean(p) } else { w == p })
+        *m == method
+            && want.len() == parts.len()
+            && want
+                .iter()
+                .zip(&parts)
+                .all(|(w, p)| if *w == "*" { clean(p) } else { w == p })
     })
 }
 
@@ -455,8 +506,15 @@ struct Saved {
 pub fn expires_at(now: chrono::DateTime<chrono::Utc>) -> i64 {
     let ist = chrono::FixedOffset::east_opt(19800).expect("a valid offset");
     let local = now.with_timezone(&ist);
-    let six = local.date_naive().and_hms_opt(6, 0, 0).expect("a valid time");
-    let six = if local.naive_local() < six { six } else { six + chrono::Duration::days(1) };
+    let six = local
+        .date_naive()
+        .and_hms_opt(6, 0, 0)
+        .expect("a valid time");
+    let six = if local.naive_local() < six {
+        six
+    } else {
+        six + chrono::Duration::days(1)
+    };
     six.and_local_timezone(ist).unwrap().timestamp()
 }
 
@@ -478,11 +536,20 @@ impl Angel {
         token: Option<(&str, &str)>,
     ) -> Result<Value, AppError> {
         // only calls that change something need the registered static IP
-        let writes = method != Method::GET && ["/orders", "/gtt", "/portfolio/positions", "/alerts"].iter().any(|p| path.starts_with(p));
+        let writes = method != Method::GET
+            && ["/orders", "/gtt", "/portfolio/positions", "/alerts"]
+                .iter()
+                .any(|p| path.starts_with(p));
         let proxy = self.proxy.as_ref().filter(|p| p.all || writes);
         let client = match proxy {
             Some(p) => p.client.as_ref().map_err(|m| {
-                AppError::new(500, "PROXY_SETUP", "The proxy settings are wrong", m.clone(), "Nothing was sent. Fix the proxy of this account.")
+                AppError::new(
+                    500,
+                    "PROXY_SETUP",
+                    "The proxy settings are wrong",
+                    m.clone(),
+                    "Nothing was sent. Fix the proxy of this account.",
+                )
             })?,
             None => self.client(),
         };
@@ -508,25 +575,45 @@ impl Angel {
             }
         })?;
         let http = resp.status().as_u16();
-        let text = resp.text().await.map_err(|e| words(AppError::network(&e)))?;
+        let text = resp
+            .text()
+            .await
+            .map_err(|e| words(AppError::network(&e)))?;
         match serde_json::from_str::<Value>(&text) {
             Ok(v) if v["status"] == "success" => Ok(v["data"].clone()),
-            Ok(v) if v["status"] == "error" => Err(kite_error(http, &s(&v, "error_type"), &s(&v, "message"))),
-            _ if (200..300).contains(&http) && !text.starts_with('{') && !text.starts_with('<') => Ok(Value::String(text)),
+            Ok(v) if v["status"] == "error" => {
+                Err(kite_error(http, &s(&v, "error_type"), &s(&v, "message")))
+            }
+            _ if (200..300).contains(&http) && !text.starts_with('{') && !text.starts_with('<') => {
+                Ok(Value::String(text))
+            }
             _ => Err(words(AppError::http_failure(http, &text))),
         }
     }
 
     async fn kite_token(&self) -> Result<(String, String), AppError> {
-        let session = self.session.read().await.clone().ok_or_else(AppError::not_logged_in)?;
+        let session = self
+            .session
+            .read()
+            .await
+            .clone()
+            .ok_or_else(AppError::not_logged_in)?;
         let key = self.api_key().await.ok_or_else(AppError::not_logged_in)?;
         Ok((key, session.jwt))
     }
 
     /// A logged in call. A token Kite no longer accepts logs this account out, since only the person can renew it.
-    pub async fn kite(&self, method: Method, path: &str, query: &[(String, String)], body: Body<'_>) -> Result<Value, AppError> {
+    pub async fn kite(
+        &self,
+        method: Method,
+        path: &str,
+        query: &[(String, String)],
+        body: Body<'_>,
+    ) -> Result<Value, AppError> {
         let (key, access) = self.kite_token().await?;
-        let got = self.kite_send(method, path, query, body, Some((&key, &access))).await;
+        let got = self
+            .kite_send(method, path, query, body, Some((&key, &access)))
+            .await;
         if got.as_ref().is_err_and(|e| e.code == "SESSION_OVER") {
             self.kite_forget().await;
         }
@@ -553,10 +640,14 @@ impl Angel {
     /// Keeps what was typed until Zerodha sends the person back with a request token.
     pub async fn kite_prepare(&self, creds: Creds) -> Result<(), AppError> {
         if creds.api_key.trim().is_empty() {
-            return Err(AppError::input("The API key is empty. Paste the key of your Kite Connect app."));
+            return Err(AppError::input(
+                "The API key is empty. Paste the key of your Kite Connect app.",
+            ));
         }
         if creds.api_secret.trim().is_empty() {
-            return Err(AppError::input("The API secret is empty. Paste the secret of your Kite Connect app."));
+            return Err(AppError::input(
+                "The API secret is empty. Paste the secret of your Kite Connect app.",
+            ));
         }
         *self.creds.write().await = Some(creds);
         Ok(())
@@ -565,23 +656,41 @@ impl Angel {
     /// Trades the request token for the day's access token.
     pub async fn kite_finish(&self, request_token: &str) -> Result<(), AppError> {
         let creds = self.creds.read().await.clone().ok_or_else(|| {
-            AppError::input("Press Log in first, so Executor knows which API key this login is for.")
+            AppError::input(
+                "Press Log in first, so Executor knows which API key this login is for.",
+            )
         })?;
         let request_token = request_token.trim();
         if request_token.is_empty() || !request_token.chars().all(|c| c.is_ascii_alphanumeric()) {
-            return Err(AppError::input("That request token is not valid. Log in again."));
+            return Err(AppError::input(
+                "That request token is not valid. Log in again.",
+            ));
         }
         let form = vec![
             ("api_key".to_string(), creds.api_key.clone()),
             ("request_token".to_string(), request_token.to_string()),
-            ("checksum".to_string(), sha256_hex(&format!("{}{}{}", creds.api_key, request_token, creds.api_secret))),
+            (
+                "checksum".to_string(),
+                sha256_hex(&format!(
+                    "{}{}{}",
+                    creds.api_key, request_token, creds.api_secret
+                )),
+            ),
         ];
         self.gates.login.wait().await;
-        let d = self.kite_send(Method::POST, "/session/token", &[], Body::Form(&form), None).await?;
+        let d = self
+            .kite_send(Method::POST, "/session/token", &[], Body::Form(&form), None)
+            .await?;
         let access = s(&d, "access_token");
         let user = s(&d, "user_id").to_uppercase();
         if access.is_empty() {
-            return Err(AppError::new(502, "NO_TOKEN", "Zerodha did not return a login token", "The login looked successful but no token came back.", "Try again."));
+            return Err(AppError::new(
+                502,
+                "NO_TOKEN",
+                "Zerodha did not return a login token",
+                "The login looked successful but no token came back.",
+                "Try again.",
+            ));
         }
         if !creds.client.is_empty() && creds.client.to_uppercase() != user {
             return Err(AppError::input(format!(
@@ -589,13 +698,24 @@ impl Angel {
                 creds.client
             )));
         }
-        let saved = Saved { api_key: creds.api_key.clone(), client: user.clone(), access_token: access.clone(), expires: expires_at(chrono::Utc::now()) };
+        let saved = Saved {
+            api_key: creds.api_key.clone(),
+            client: user.clone(),
+            access_token: access.clone(),
+            expires: expires_at(chrono::Utc::now()),
+        };
         let _ = std::fs::create_dir_all("data");
         if let Ok(text) = serde_json::to_string(&saved) {
             let _ = std::fs::write(self.kite_file(), text);
         }
-        self.set_session(Session { jwt: access, refresh: String::new(), feed: String::new(), client: user.clone(), since: chrono::Local::now() })
-            .await;
+        self.set_session(Session {
+            jwt: access,
+            refresh: String::new(),
+            feed: String::new(),
+            client: user.clone(),
+            since: chrono::Local::now(),
+        })
+        .await;
         self.emit("session", json!({"loggedIn": true, "client": user}));
         Ok(())
     }
@@ -613,21 +733,54 @@ impl Angel {
         let Ok(saved) = serde_json::from_str::<Saved>(&text) else {
             return;
         };
-        if saved.api_key != key || (!want.is_empty() && saved.client != want) || saved.expires <= chrono::Utc::now().timestamp() {
+        if saved.api_key != key
+            || (!want.is_empty() && saved.client != want)
+            || saved.expires <= chrono::Utc::now().timestamp()
+        {
             let _ = std::fs::remove_file(self.kite_file());
             return;
         }
-        if self.kite_send(Method::GET, "/user/profile", &[], Body::None, Some((&key, &saved.access_token))).await.is_ok() {
-            self.set_session(Session { jwt: saved.access_token, refresh: String::new(), feed: String::new(), client: saved.client, since: chrono::Local::now() })
-                .await;
-            self.emit("log", json!({"level":"ok","text":"Using today's Zerodha login from before the restart."}));
+        if self
+            .kite_send(
+                Method::GET,
+                "/user/profile",
+                &[],
+                Body::None,
+                Some((&key, &saved.access_token)),
+            )
+            .await
+            .is_ok()
+        {
+            self.set_session(Session {
+                jwt: saved.access_token,
+                refresh: String::new(),
+                feed: String::new(),
+                client: saved.client,
+                since: chrono::Local::now(),
+            })
+            .await;
+            self.emit(
+                "log",
+                json!({"level":"ok","text":"Using today's Zerodha login from before the restart."}),
+            );
         }
     }
 
     pub async fn kite_logout(&self) -> Result<(), AppError> {
         if let Ok((key, access)) = self.kite_token().await {
-            let q = vec![("api_key".to_string(), key.clone()), ("access_token".to_string(), access.clone())];
-            let _ = self.kite_send(Method::DELETE, "/session/token", &q, Body::None, Some((&key, &access))).await;
+            let q = vec![
+                ("api_key".to_string(), key.clone()),
+                ("access_token".to_string(), access.clone()),
+            ];
+            let _ = self
+                .kite_send(
+                    Method::DELETE,
+                    "/session/token",
+                    &q,
+                    Body::None,
+                    Some((&key, &access)),
+                )
+                .await;
         }
         self.kite_forget().await;
         self.emit("session", json!({"loggedIn": false}));
@@ -647,19 +800,32 @@ impl Angel {
     pub async fn kite_orders(&self) -> Result<Value, AppError> {
         self.gates.book.wait().await;
         let d = self.kite_get("/orders").await?;
-        Ok(Value::Array(d.as_array().map(|a| a.iter().map(map_order).collect()).unwrap_or_default()))
+        Ok(Value::Array(
+            d.as_array()
+                .map(|a| a.iter().map(map_order).collect())
+                .unwrap_or_default(),
+        ))
     }
 
     pub async fn kite_trades(&self) -> Result<Value, AppError> {
         self.gates.trades.wait().await;
         let d = self.kite_get("/trades").await?;
-        Ok(Value::Array(d.as_array().map(|a| a.iter().map(map_trade).collect()).unwrap_or_default()))
+        Ok(Value::Array(
+            d.as_array()
+                .map(|a| a.iter().map(map_trade).collect())
+                .unwrap_or_default(),
+        ))
     }
 
     pub async fn kite_positions(&self) -> Result<Value, AppError> {
         self.gates.positions.wait().await;
         let d = self.kite_get("/portfolio/positions").await?;
-        Ok(Value::Array(d["net"].as_array().map(|a| a.iter().map(map_position).collect()).unwrap_or_default()))
+        Ok(Value::Array(
+            d["net"]
+                .as_array()
+                .map(|a| a.iter().map(map_position).collect())
+                .unwrap_or_default(),
+        ))
     }
 
     pub async fn kite_holdings(&self) -> Result<Value, AppError> {
@@ -684,14 +850,17 @@ impl Angel {
     pub async fn kite_basket_margin(&self, orders: &Value) -> Result<Value, AppError> {
         self.gates.profile.wait().await;
         let q = vec![("consider_positions".to_string(), "true".to_string())];
-        self.kite(Method::POST, "/margins/basket", &q, Body::Json(orders)).await
+        self.kite(Method::POST, "/margins/basket", &q, Body::Json(orders))
+            .await
     }
 
     /// Margin and charges for one order in the app's shape (from `build_place`).
     pub async fn kite_margin(&self, body: &Value) -> Result<Value, AppError> {
         self.gates.profile.wait().await;
         let order = json!([margin_order(body)]);
-        let d = self.kite(Method::POST, "/margins/orders", &[], Body::Json(&order)).await?;
+        let d = self
+            .kite(Method::POST, "/margins/orders", &[], Body::Json(&order))
+            .await?;
         let mut first = d[0].clone();
         first["totalMarginRequired"] = json!(num(&first, "total").unwrap_or(0.0));
         Ok(first)
@@ -708,7 +877,14 @@ impl Angel {
             self.gates.orders.wait().await;
         }
         let t0 = std::time::Instant::now();
-        let d = self.kite(Method::POST, &format!("/orders/{variety}"), &[], Body::Form(&form)).await?;
+        let d = self
+            .kite(
+                Method::POST,
+                &format!("/orders/{variety}"),
+                &[],
+                Body::Form(&form),
+            )
+            .await?;
         Ok(json!({"orderid": s(&d, "order_id"), "_ms": t0.elapsed().as_millis() as u64}))
     }
 
@@ -737,7 +913,14 @@ impl Angel {
         }
         self.spend(true).await?;
         self.gates.orders.wait_first().await;
-        let d = self.kite(Method::PUT, &format!("/orders/{variety}/{id}"), &[], Body::Form(&form)).await?;
+        let d = self
+            .kite(
+                Method::PUT,
+                &format!("/orders/{variety}/{id}"),
+                &[],
+                Body::Form(&form),
+            )
+            .await?;
         Ok(json!({"orderid": s(&d, "order_id")}))
     }
 
@@ -748,13 +931,25 @@ impl Angel {
         if variety == "co" {
             // the second leg of a cover order is cancelled through its parent
             let history = self.kite_order_history(id).await?;
-            if let Some(parent) = history.as_array().and_then(|a| a.last()).map(|o| s(o, "parent_order_id")).filter(|p| !p.is_empty()) {
+            if let Some(parent) = history
+                .as_array()
+                .and_then(|a| a.last())
+                .map(|o| s(o, "parent_order_id"))
+                .filter(|p| !p.is_empty())
+            {
                 q.push(("parent_order_id".to_string(), parent));
             }
         }
         self.spend(true).await?;
         self.gates.orders.wait_first().await;
-        let d = self.kite(Method::DELETE, &format!("/orders/{variety}/{id}"), &q, Body::None).await?;
+        let d = self
+            .kite(
+                Method::DELETE,
+                &format!("/orders/{variety}/{id}"),
+                &q,
+                Body::None,
+            )
+            .await?;
         Ok(json!({"orderid": s(&d, "order_id")}))
     }
 
@@ -762,13 +957,21 @@ impl Angel {
         self.gates.profile.wait().await;
         let d = self.kite_get("/gtt/triggers").await?;
         let rules = d.as_array().cloned().unwrap_or_default();
-        Ok(Value::Array(rules.iter().filter(|g| matches!(s(g, "status").as_str(), "active" | "disabled")).map(map_gtt).collect()))
+        Ok(Value::Array(
+            rules
+                .iter()
+                .filter(|g| matches!(s(g, "status").as_str(), "active" | "disabled"))
+                .map(map_gtt)
+                .collect(),
+        ))
     }
 
     pub async fn kite_gtt_details(&self, id: &str) -> Result<Value, AppError> {
         order_id_ok(id)?;
         self.gates.profile.wait().await;
-        Ok(map_gtt(&self.kite_get(&format!("/gtt/triggers/{id}")).await?))
+        Ok(map_gtt(
+            &self.kite_get(&format!("/gtt/triggers/{id}")).await?,
+        ))
     }
 
     /// `what` is Angel One's name for the action: createRule, modifyRule or cancelRule.
@@ -777,7 +980,13 @@ impl Angel {
         self.gates.orders.wait().await;
         let d = if what == "cancelRule" {
             order_id_ok(&id)?;
-            self.kite(Method::DELETE, &format!("/gtt/triggers/{id}"), &[], Body::None).await?
+            self.kite(
+                Method::DELETE,
+                &format!("/gtt/triggers/{id}"),
+                &[],
+                Body::None,
+            )
+            .await?
         } else {
             if what == "modifyRule" {
                 // a change does not repeat the symbol, side or product, so they are read from the rule as it is
@@ -786,16 +995,29 @@ impl Angel {
                     rule[k] = old[k].clone();
                 }
             }
-            let ltp = num(&self.kite_ltp(&s(&rule, "exchange"), &s(&rule, "tradingsymbol")).await?, "ltp").unwrap_or(0.0);
+            let ltp = num(
+                &self
+                    .kite_ltp(&s(&rule, "exchange"), &s(&rule, "tradingsymbol"))
+                    .await?,
+                "ltp",
+            )
+            .unwrap_or(0.0);
             if ltp <= 0.0 {
                 return Err(AppError::input("The price now could not be read, and Zerodha needs it to set a GTT. Try again."));
             }
             let form = gtt_form(&rule, ltp);
             if what == "modifyRule" {
                 order_id_ok(&id)?;
-                self.kite(Method::PUT, &format!("/gtt/triggers/{id}"), &[], Body::Form(&form)).await?
+                self.kite(
+                    Method::PUT,
+                    &format!("/gtt/triggers/{id}"),
+                    &[],
+                    Body::Form(&form),
+                )
+                .await?
             } else {
-                self.kite(Method::POST, "/gtt/triggers", &[], Body::Form(&form)).await?
+                self.kite(Method::POST, "/gtt/triggers", &[], Body::Form(&form))
+                    .await?
             }
         };
         Ok(json!({"id": s(&d, "trigger_id")}))
@@ -808,13 +1030,19 @@ impl Angel {
             .as_array()
             .and_then(|l| {
                 l.iter().find(|p| {
-                    s(p, "exchange") == s(body, "exchange") && s(p, "tradingsymbol") == s(body, "tradingsymbol") && s(p, "producttype") == s(body, "oldproducttype")
+                    s(p, "exchange") == s(body, "exchange")
+                        && s(p, "tradingsymbol") == s(body, "tradingsymbol")
+                        && s(p, "producttype") == s(body, "oldproducttype")
                 })
             })
-            .ok_or_else(|| AppError::input("That position is not open any more. Refresh and try again."))?;
+            .ok_or_else(|| {
+                AppError::input("That position is not open any more. Refresh and try again.")
+            })?;
         let long = s(body, "transactiontype") == "BUY";
         let qty = num(body, "quantity").unwrap_or(0.0);
-        let carried = num(p, if long { "cfbuyqty" } else { "cfsellqty" }).unwrap_or(0.0).min(qty);
+        let carried = num(p, if long { "cfbuyqty" } else { "cfsellqty" })
+            .unwrap_or(0.0)
+            .min(qty);
         let mut moved = 0.0;
         for (kind, part) in [("overnight", carried), ("day", qty - carried)] {
             if part <= 0.0 {
@@ -826,16 +1054,28 @@ impl Angel {
                 ("transaction_type", s(body, "transactiontype")),
                 ("position_type", kind.to_string()),
                 ("quantity", (part as u64).to_string()),
-                ("old_product", product_to(&s(body, "oldproducttype")).to_string()),
-                ("new_product", product_to(&s(body, "newproducttype")).to_string()),
+                (
+                    "old_product",
+                    product_to(&s(body, "oldproducttype")).to_string(),
+                ),
+                (
+                    "new_product",
+                    product_to(&s(body, "newproducttype")).to_string(),
+                ),
             ]
             .into_iter()
             .map(|(k, v)| (k.to_string(), v))
             .collect();
             self.gates.orders.wait().await;
-            if let Err(mut e) = self.kite(Method::PUT, "/portfolio/positions", &[], Body::Form(&form)).await {
+            if let Err(mut e) = self
+                .kite(Method::PUT, "/portfolio/positions", &[], Body::Form(&form))
+                .await
+            {
                 if moved > 0.0 {
-                    e.message = format!("{moved} units were converted, the rest were not. {}", e.message);
+                    e.message = format!(
+                        "{moved} units were converted, the rest were not. {}",
+                        e.message
+                    );
                 }
                 return Err(e);
             }
@@ -848,17 +1088,30 @@ impl Angel {
     pub async fn kite_instrument_csv(&self) -> Result<String, AppError> {
         match self.kite_get("/instruments").await? {
             Value::String(csv) => Ok(csv),
-            _ => Err(words(AppError::http_failure(200, "the instrument list was not CSV"))),
+            _ => Err(words(AppError::http_failure(
+                200,
+                "the instrument list was not CSV",
+            ))),
         }
     }
 
     /// Any other documented call, for the Kite page.
-    pub async fn kite_call(&self, method: &str, path: &str, query: &[(String, String)], form: &[(String, String)], json: Option<&Value>) -> Result<Value, AppError> {
+    pub async fn kite_call(
+        &self,
+        method: &str,
+        path: &str,
+        query: &[(String, String)],
+        form: &[(String, String)],
+        json: Option<&Value>,
+    ) -> Result<Value, AppError> {
         let method_name = method.to_uppercase();
         if !allowed(&method_name, path) {
-            return Err(AppError::input("That Kite request is not one Executor makes."));
+            return Err(AppError::input(
+                "That Kite request is not one Executor makes.",
+            ));
         }
-        let method = Method::from_bytes(method_name.as_bytes()).map_err(|_| AppError::input("Unknown request."))?;
+        let method = Method::from_bytes(method_name.as_bytes())
+            .map_err(|_| AppError::input("Unknown request."))?;
         if path.starts_with("/quote") {
             self.gates.quote.wait().await;
         } else if path.starts_with("/orders") && method != Method::GET {
@@ -882,14 +1135,19 @@ mod tests {
 
     #[test]
     fn the_checksum_is_sha256_in_hex() {
-        assert_eq!(sha256_hex("abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+        assert_eq!(
+            sha256_hex("abc"),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
     }
 
     #[test]
     fn a_kite_order_reads_like_an_angel_one() {
-        let o = map_order(&json!({"order_id":"151220000000000","status":"TRIGGER PENDING","order_type":"SL","product":"MIS",
+        let o = map_order(
+            &json!({"order_id":"151220000000000","status":"TRIGGER PENDING","order_type":"SL","product":"MIS",
             "variety":"regular","quantity":75,"filled_quantity":0,"trigger_price":90,"price":88,"instrument_token":12,
-            "transaction_type":"SELL","order_timestamp":"2021-05-31 09:18:57"}));
+            "transaction_type":"SELL","order_timestamp":"2021-05-31 09:18:57"}),
+        );
         assert_eq!(o["ordertype"], "STOPLOSS_LIMIT");
         assert_eq!(o["producttype"], "INTRADAY");
         assert_eq!(o["orderstatus"], "trigger pending");
@@ -900,8 +1158,10 @@ mod tests {
 
     #[test]
     fn a_position_keeps_the_commodity_multiplier_and_carried_quantity() {
-        let p = map_position(&json!({"product":"NRML","quantity":-3,"overnight_quantity":-2,"multiplier":1000,"average_price":10,
-            "buy_value":0,"sell_value":30000,"day_sell_quantity":1,"last_price":9}));
+        let p = map_position(
+            &json!({"product":"NRML","quantity":-3,"overnight_quantity":-2,"multiplier":1000,"average_price":10,
+            "buy_value":0,"sell_value":30000,"day_sell_quantity":1,"last_price":9}),
+        );
         assert_eq!(p["netqty"], -3.0);
         assert_eq!(p["cfsellqty"], 2.0);
         assert_eq!(p["sellavgprice"], 10.0);
@@ -930,7 +1190,9 @@ mod tests {
         assert_eq!(c["trigger_values"], json!([702.0, 798.0]));
         let orders: Value = serde_json::from_str(&form["orders"]).unwrap();
         assert_eq!(orders[0]["price"], 700.0);
-        let back = map_gtt(&json!({"id":7,"type":"two-leg","status":"active","condition":c,"orders":orders}));
+        let back = map_gtt(
+            &json!({"id":7,"type":"two-leg","status":"active","condition":c,"orders":orders}),
+        );
         assert_eq!(back["triggerprice"], 798.0);
         assert_eq!(back["stoplosstriggerprice"], 702.0);
         assert_eq!(back["status"], "ACTIVE");
@@ -947,8 +1209,18 @@ mod tests {
 
     #[test]
     fn a_token_ends_at_six_in_the_morning_india_time() {
-        let at = |t: &str| chrono::DateTime::parse_from_rfc3339(t).unwrap().with_timezone(&chrono::Utc);
-        assert_eq!(expires_at(at("2026-01-05T09:00:00+05:30")), at("2026-01-06T06:00:00+05:30").timestamp());
-        assert_eq!(expires_at(at("2026-01-05T05:00:00+05:30")), at("2026-01-05T06:00:00+05:30").timestamp());
+        let at = |t: &str| {
+            chrono::DateTime::parse_from_rfc3339(t)
+                .unwrap()
+                .with_timezone(&chrono::Utc)
+        };
+        assert_eq!(
+            expires_at(at("2026-01-05T09:00:00+05:30")),
+            at("2026-01-06T06:00:00+05:30").timestamp()
+        );
+        assert_eq!(
+            expires_at(at("2026-01-05T05:00:00+05:30")),
+            at("2026-01-05T06:00:00+05:30").timestamp()
+        );
     }
 }

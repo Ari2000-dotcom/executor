@@ -220,7 +220,7 @@ export const ocoLeft = (units: number): ApiError => ({
   message: `Make sure the OCO order for ${units} units is gone there. Executor cannot cancel it.`,
   hint: "If it is still there and triggers, it can open a new position.", broker: "",
 });
-export const PRODUCT: Record<string, string> = { CARRYFORWARD: "Carry forward", INTRADAY: "Intraday", DELIVERY: "Delivery", MARGIN: "Margin" };
+export const PRODUCT: Record<string, string> = { CARRYFORWARD: "Carry forward", INTRADAY: "Intraday", DELIVERY: "Delivery", MARGIN: "Margin", BO: "Bracket" };
 export const isDeriv = (ex: string) => ["NFO", "BFO", "MCX"].includes(ex);
 export const productPairs = (ex: string): [string, string][] =>
   isDeriv(ex) ? [["Intraday", "INTRADAY"], ["Carry forward", "CARRYFORWARD"]] : [["Intraday", "INTRADAY"], ["Delivery", "DELIVERY"]];

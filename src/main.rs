@@ -676,7 +676,9 @@ async fn chain(State(a): State<Arc<App>>, Query(q): Query<ChainQ>) -> R {
         ));
     }
     let (expiries, expiry, items) = scrips::chain(&all, &q.under, &q.expiry);
-    ok(json!({"names": scrips::underlyings(&all), "expiries": expiries, "expiry": expiry, "items": items}))
+    ok(
+        json!({"names": scrips::underlyings(&all), "expiries": expiries, "expiry": expiry, "items": items}),
+    )
 }
 
 // ------------------------------------------------------------------ orders
@@ -834,7 +836,11 @@ async fn send_slices(
         }
     };
     let converted = template["ordertype"] == "LIMIT";
-    let price = if converted { txt(&template, "price") } else { String::new() };
+    let price = if converted {
+        txt(&template, "price")
+    } else {
+        String::new()
+    };
     let jobs = slices.iter().map(|q| {
         let mut o = template.clone();
         o["quantity"] = json!(q);
@@ -877,10 +883,22 @@ fn passed_stop_loss(entry: &Value, trigger: f64, ltp: Option<f64>) -> Option<Str
         _ => 0.0,
     };
     // a stop loss entry fills later, at its own price; the others can fill at the live price
-    let live = if kind.starts_with("STOPLOSS") { None } else { ltp };
+    let live = if kind.starts_with("STOPLOSS") {
+        None
+    } else {
+        ltp
+    };
     let prices = [Some(own), live].into_iter().flatten().filter(|p| *p > 0.0);
-    let fill = if buy { prices.reduce(f64::min) } else { prices.reduce(f64::max) }?;
-    let passed = if buy { trigger >= fill } else { trigger <= fill };
+    let fill = if buy {
+        prices.reduce(f64::min)
+    } else {
+        prices.reduce(f64::max)
+    }?;
+    let passed = if buy {
+        trigger >= fill
+    } else {
+        trigger <= fill
+    };
     passed.then(|| {
         format!(
             "The stop loss trigger {trigger:.2} is already passed: the entry would fill near {fill:.2}. A {} stop loss must trigger {} that. Nothing was sent.",
@@ -897,7 +915,16 @@ async fn market_rule(State(a): State<Arc<App>>) -> R {
 async fn set_market_rule(State(a): State<Arc<App>>, Json(rule): Json<market::Rule>) -> R {
     let rule = rule.checked()?;
     market::set_rule(&a, rule.clone())?;
-    log(&a, "info", if rule.on { "Market orders are now sent as limit orders." } else { "Market orders are now sent as they are." }.into());
+    log(
+        &a,
+        "info",
+        if rule.on {
+            "Market orders are now sent as limit orders."
+        } else {
+            "Market orders are now sent as they are."
+        }
+        .into(),
+    );
     ok(json!(rule))
 }
 
@@ -905,6 +932,18 @@ async fn set_market_rule(State(a): State<Arc<App>>, Json(rule): Json<market::Rul
 /// Returns the order as the broker takes it.
 async fn validate(a: &App, b: &Value, sl: Option<&Value>) -> Result<Value, AppError> {
     let body = angel::build_place(b)?;
+    if body["producttype"] == "BO" {
+        if a.angel.broker != Broker::Angel {
+            return Err(AppError::input(
+                "Bracket orders here are Angel One's. Zerodha has cover orders on its own page.",
+            ));
+        }
+        if sl.is_some() {
+            return Err(AppError::input(
+                "A bracket order already carries its stop loss.",
+            ));
+        }
+    }
     if let Some(s) = sl {
         let ltp = if b["amo"] == true {
             None
@@ -915,14 +954,27 @@ async fn validate(a: &App, b: &Value, sl: Option<&Value>) -> Result<Value, AppEr
             return Err(AppError::input(why));
         }
     }
-    let inst = instr_for(a, &txt(b, "exchange"), &txt(b, "symboltoken"), &txt(b, "tradingsymbol")).await;
+    let inst = instr_for(
+        a,
+        &txt(b, "exchange"),
+        &txt(b, "symboltoken"),
+        &txt(b, "tradingsymbol"),
+    )
+    .await;
     if a.angel.broker != Broker::Angel {
         // an instrument picked from the Angel One list must never reach Zerodha under another contract's lot size
-        if inst.as_ref().is_some_and(|i| i.symbol != txt(b, "tradingsymbol")) {
-            return Err(AppError::input("This contract was picked for another broker. Pick it again from the search list."));
+        if inst
+            .as_ref()
+            .is_some_and(|i| i.symbol != txt(b, "tradingsymbol"))
+        {
+            return Err(AppError::input(
+                "This contract was picked for another broker. Pick it again from the search list.",
+            ));
         }
         if b["amo"] == true && sl.is_some() {
-            return Err(AppError::input("A stop loss cannot go with an after market order: place it after the order fills."));
+            return Err(AppError::input(
+                "A stop loss cannot go with an after market order: place it after the order fills.",
+            ));
         }
     }
     let lot = inst.map(|i| i.lot as u64).unwrap_or(1);
@@ -1193,9 +1245,15 @@ impl Watch {
     async fn room(&self) -> Option<u64> {
         let positions = self.a.angel.positions().await.ok()?;
         let book = self.a.angel.order_book().await.ok()?;
-        let sign = if txt(&self.entry, "transactiontype") == "BUY" { 1.0 } else { -1.0 };
+        let sign = if txt(&self.entry, "transactiontype") == "BUY" {
+            1.0
+        } else {
+            -1.0
+        };
         let held = positions.as_array()?.iter().find(|p| {
-            ["exchange", "symboltoken", "producttype"].iter().all(|k| txt(p, k) == txt(&self.entry, k))
+            ["exchange", "symboltoken", "producttype"]
+                .iter()
+                .all(|k| txt(p, k) == txt(&self.entry, k))
                 && nf(p, "netqty") * sign > 0.0
         });
         Some(held.map_or(0, |p| {
@@ -1247,7 +1305,11 @@ impl Watch {
     /// take is tried again; what may have reached it is never sent again.
     async fn arm(&mut self) {
         let filled = self.total_filled();
-        if filled <= self.covered || self.retry_at.is_some_and(|t| tokio::time::Instant::now() < t) {
+        if filled <= self.covered
+            || self
+                .retry_at
+                .is_some_and(|t| tokio::time::Instant::now() < t)
+        {
             return;
         }
         self.retry_at = None;
@@ -1256,7 +1318,9 @@ impl Watch {
         }
         let mut add = filled - self.covered;
         if self.resumed {
-            let Some(room) = self.room().await else { return };
+            let Some(room) = self.room().await else {
+                return;
+            };
             self.resumed = false;
             if room < add {
                 log(&self.a, "info", format!("{}: {} filled units need no new stop loss (already covered, or the position was closed).", self.symbol, add - room));
@@ -1287,7 +1351,11 @@ impl Watch {
                 format!(" Angel One said: {}.", e.broker)
             };
             let why = format!("{}. {}{said}", e.title, e.message);
-            log(&self.a, "error", format!("Stop loss failed on {}: {why}", self.symbol));
+            log(
+                &self.a,
+                "error",
+                format!("Stop loss failed on {}: {why}", self.symbol),
+            );
             if unsure > 0 {
                 self.alert(
                     &format!("Stop loss may NOT be in place on {}", self.symbol),
@@ -1300,14 +1368,19 @@ impl Watch {
                     self.retry_at = Some(tokio::time::Instant::now() + Duration::from_secs(*secs));
                     self.alert(
                         &format!("Stop loss not placed yet on {}", self.symbol),
-                        format!("{refused} units are NOT protected. Trying again in {secs} s. {why}"),
+                        format!(
+                            "{refused} units are NOT protected. Trying again in {secs} s. {why}"
+                        ),
                     );
                 } else {
                     self.tries = 0;
                     self.covered += refused; // given up on these; later fills are still covered
                     self.alert(
                         &format!("Stop loss NOT placed on {}", self.symbol),
-                        format!("{refused} units are NOT protected after {} tries. {why}", SL_RETRY_SECS.len() + 1),
+                        format!(
+                            "{refused} units are NOT protected after {} tries. {why}",
+                            SL_RETRY_SECS.len() + 1
+                        ),
                     );
                 }
             }
@@ -1709,6 +1782,12 @@ async fn exit_inner(a: &Arc<App>, b: ExitBody) -> R {
             continue;
         };
         let symbol = txt(&p, "tradingsymbol");
+        // a bracket position is closed through its own waiting orders: a fresh order would open a new one
+        if txt(&p, "producttype") == "BO" {
+            return Err(AppError::input(format!(
+                "{symbol} is a bracket order. Cancel its waiting stop loss or target on the Orders page to close it."
+            )));
+        }
         let size = nf(&p, "netqty").abs() as u64;
         let inst = instr_for(a, &txt(&p, "exchange"), &txt(&p, "symboltoken"), &symbol).await;
         let (lot, max) = inst
@@ -1914,7 +1993,9 @@ async fn stoploss(State(a): State<Arc<App>>, Json(b): Json<SlBody>) -> R {
     {
         let mut r = a.recent.lock().unwrap();
         r.retain(|(at, _)| at.elapsed() < Duration::from_secs(10));
-        if r.iter().any(|(at, k)| *k == guard && at.elapsed() < Duration::from_secs(5)) {
+        if r.iter()
+            .any(|(at, k)| *k == guard && at.elapsed() < Duration::from_secs(5))
+        {
             return Err(AppError::new(
                 409,
                 "SL_BUSY",
@@ -1952,6 +2033,11 @@ async fn place_stoploss(a: &Arc<App>, b: SlBody) -> R {
     let size = nf(&p, "netqty").abs() as u64;
     if size == 0 {
         return Err(AppError::input("That position is already closed."));
+    }
+    if txt(&p, "producttype") == "BO" {
+        return Err(AppError::input(
+            "This is a bracket order: it already has its own stop loss.",
+        ));
     }
     let net = b.qty.unwrap_or(size);
     if net == 0 || net > size {
@@ -2292,12 +2378,29 @@ async fn kite_call(State(a): State<Arc<App>>, Json(b): Json<KiteCall>) -> R {
         return Err(AppError::input("This is not a Zerodha account."));
     }
     let writes = !b.method.eq_ignore_ascii_case("GET");
-    let result = a.angel.kite_call(&b.method, &b.path, &b.query, &b.form, b.json.as_ref()).await;
+    let result = a
+        .angel
+        .kite_call(&b.method, &b.path, &b.query, &b.form, b.json.as_ref())
+        .await;
     // margin and charge sums are POSTs that change nothing
     if writes && !b.path.starts_with("/margins") && !b.path.starts_with("/charges") {
         match &result {
-            Ok(_) => log(&a, "ok", format!("Zerodha accepted: {} {}", b.method.to_uppercase(), b.path)),
-            Err(e) => log(&a, "error", format!("{} {} failed: {}. {}", b.method.to_uppercase(), b.path, e.title, e.message)),
+            Ok(_) => log(
+                &a,
+                "ok",
+                format!("Zerodha accepted: {} {}", b.method.to_uppercase(), b.path),
+            ),
+            Err(e) => log(
+                &a,
+                "error",
+                format!(
+                    "{} {} failed: {}. {}",
+                    b.method.to_uppercase(),
+                    b.path,
+                    e.title,
+                    e.message
+                ),
+            ),
         }
     }
     let mut data = result?;
@@ -2305,7 +2408,10 @@ async fn kite_call(State(a): State<Arc<App>>, Json(b): Json<KiteCall>) -> R {
         // the person finishes it on CDSL's page, reached through this address
         let request = txt(&data, "request_id");
         let key = a.angel.api_key().await.unwrap_or_default();
-        data["url"] = json!(format!("{}/connect/portfolio/authorise/holdings/{key}/{request}", kite::login_base()));
+        data["url"] = json!(format!(
+            "{}/connect/portfolio/authorise/holdings/{key}/{request}",
+            kite::login_base()
+        ));
     }
     ok(data)
 }
@@ -2328,11 +2434,16 @@ async fn kotak_data(State(a): State<Arc<App>>, Json(b): Json<KotakCall>) -> R {
 }
 
 /// Every stage one order went through.
-async fn kotak_history(State(a): State<Arc<App>>, Query(q): Query<std::collections::HashMap<String, String>>) -> R {
+async fn kotak_history(
+    State(a): State<Arc<App>>,
+    Query(q): Query<std::collections::HashMap<String, String>>,
+) -> R {
     if !a.angel.is_kotak() {
         return Err(AppError::input("This is not a Kotak Neo account."));
     }
-    ok(a.angel.kotak_history(q.get("id").map(String::as_str).unwrap_or_default()).await?)
+    ok(a.angel
+        .kotak_history(q.get("id").map(String::as_str).unwrap_or_default())
+        .await?)
 }
 
 // ------------------------------------------------------------------ page and live feed
@@ -2500,7 +2611,9 @@ mod tests {
         assert!(passed_stop_loss(&order("SELL", "MARKET", 0.0), 90.0, Some(100.0)).is_some());
         assert!(passed_stop_loss(&order("SELL", "MARKET", 0.0), 110.0, Some(100.0)).is_none());
         // a breakout entry fills at its own price, not at today's
-        assert!(passed_stop_loss(&order("BUY", "STOPLOSS_LIMIT", 120.0), 110.0, Some(100.0)).is_none());
+        assert!(
+            passed_stop_loss(&order("BUY", "STOPLOSS_LIMIT", 120.0), 110.0, Some(100.0)).is_none()
+        );
         // no price known: nothing to judge by
         assert!(passed_stop_loss(&order("BUY", "MARKET", 0.0), 110.0, None).is_none());
     }
@@ -2606,13 +2719,20 @@ mod tests {
 
     async fn basket_of(a: &Arc<App>, orders: Vec<Value>) -> Result<Value, AppError> {
         let body = serde_json::from_value(json!({"orders": orders})).unwrap();
-        basket::send(State(a.clone()), Json(body)).await.map(|r| r.0["data"].clone())
+        basket::send(State(a.clone()), Json(body))
+            .await
+            .map(|r| r.0["data"].clone())
     }
 
     #[tokio::test]
     async fn a_basket_without_enough_margin_sends_nothing() {
         let (a, got) = pretend("margin", 0, 0).await;
-        let e = basket_of(&a, vec![leg("SELL", 2), leg("SELL", 3), leg("BUY", 4), leg("BUY", 5)]).await.unwrap_err();
+        let e = basket_of(
+            &a,
+            vec![leg("SELL", 2), leg("SELL", 3), leg("BUY", 4), leg("BUY", 5)],
+        )
+        .await
+        .unwrap_err();
         assert_eq!(e.code, "MARGIN");
         assert!(got.lock().unwrap().is_empty());
     }
@@ -2646,7 +2766,10 @@ mod tests {
         assert_eq!(sent.len(), 18);
         assert_eq!(sent[17]["transactiontype"], "SELL");
         // market legs go as limits just past the last price of 100: above to buy, below to sell
-        assert_eq!((sent[0]["ordertype"].as_str(), sent[0]["price"].as_str()), (Some("LIMIT"), Some("102.50")));
+        assert_eq!(
+            (sent[0]["ordertype"].as_str(), sent[0]["price"].as_str()),
+            (Some("LIMIT"), Some("102.50"))
+        );
         assert_eq!(sent[17]["price"].as_str(), Some("97.50"));
         assert!(sent[..17].iter().all(|o| o["transactiontype"] == "BUY"));
         // 8 order calls in 1.05 s, so 18 take a little over two seconds and no more
@@ -2662,7 +2785,11 @@ mod tests {
         let _ = basket::check(State(a.clone()), Json(body())).await.unwrap();
         assert!(got.lock().unwrap().is_empty()); // a check sends nothing
         let began = Instant::now();
-        let d = basket::send(State(a.clone()), Json(body())).await.unwrap().0["data"].clone();
+        let d = basket::send(State(a.clone()), Json(body()))
+            .await
+            .unwrap()
+            .0["data"]
+            .clone();
         println!("8 legs checked ahead: {:?}", began.elapsed());
         assert_eq!(d["sent"], 8, "{d}");
 
@@ -2676,14 +2803,23 @@ mod tests {
     #[tokio::test]
     async fn an_unfilled_market_order_is_re_priced_and_the_last_try_goes_further() {
         let (a, got) = pretend("chase", 0, 0).await;
-        let rule = market::Rule { times: 2, every_seconds: 1, ..Default::default() };
+        let rule = market::Rule {
+            times: 2,
+            every_seconds: 1,
+            ..Default::default()
+        };
         market::set_rule(&a, rule).unwrap();
         a.feed.pretend_price("NFO", "7", 100.0);
         let (sent, ..) = send_slices(&a, &leg("BUY", 7), &[65]).await;
         assert_eq!(sent[0]["limit"], "102.50");
         a.feed.pretend_price("NFO", "7", 104.0);
         tokio::time::sleep(Duration::from_millis(3600)).await;
-        let prices: Vec<String> = got.lock().unwrap().iter().map(|o| txt(o, "price")).collect();
+        let prices: Vec<String> = got
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|o| txt(o, "price"))
+            .collect();
         // sent, moved to the new price, then pushed through on the last try
         assert_eq!(prices.len(), 3, "{prices:?}");
         assert_eq!(prices[1], "106.60");
@@ -2693,7 +2829,9 @@ mod tests {
     #[tokio::test]
     async fn a_leg_without_a_price_stops_the_whole_basket() {
         let (a, got) = pretend("noprice", 0, 0).await;
-        let e = basket_of(&a, vec![leg("BUY", 2), leg("BUY", 404)]).await.unwrap_err();
+        let e = basket_of(&a, vec![leg("BUY", 2), leg("BUY", 404)])
+            .await
+            .unwrap_err();
         assert!(e.message.contains("no price"), "{}", e.message);
         assert!(got.lock().unwrap().is_empty());
     }
@@ -2701,8 +2839,13 @@ mod tests {
     #[tokio::test]
     async fn sells_are_held_when_a_buy_is_refused() {
         let (a, got) = pretend("held", 1, 0).await;
-        let d = basket_of(&a, vec![leg("SELL", 2), leg("BUY", 3)]).await.unwrap();
-        assert_eq!((d["sent"].as_u64(), d["legs"][0]["state"].as_str()), (Some(0), Some("held")));
+        let d = basket_of(&a, vec![leg("SELL", 2), leg("BUY", 3)])
+            .await
+            .unwrap();
+        assert_eq!(
+            (d["sent"].as_u64(), d["legs"][0]["state"].as_str()),
+            (Some(0), Some("held"))
+        );
         assert_eq!(got.lock().unwrap().len(), 1);
     }
 

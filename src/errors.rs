@@ -262,7 +262,11 @@ fn by_words(low: &str) -> Option<Plain> {
             "It has been filled or closed, so it cannot be changed or cancelled.",
             "Refresh the Orders page and check the position.",
         )
-    } else if has(&["maximum allowed order modifications", "maximum number of modifications", "modification limit"]) {
+    } else if has(&[
+        "maximum allowed order modifications",
+        "maximum number of modifications",
+        "modification limit",
+    ]) {
         (
             "This order cannot be changed again",
             "Zerodha allows 25 changes to one order.",
@@ -455,10 +459,22 @@ mod tests {
 
     #[test]
     fn refusals_named_in_the_broker_documents_are_explained() {
-        assert_eq!(AppError::from_broker("", "order is completed").title, "Order already completed");
-        assert_eq!(AppError::from_broker("", "Maximum allowed order modifications exceeded.").title, "This order cannot be changed again");
-        assert_eq!(crate::angel::kite::kite_error(400, "MarginException", "xyz").title, "Not enough money");
-        assert_eq!(crate::angel::kite::kite_error(400, "HoldingException", "xyz").title, "Not enough shares to sell");
+        assert_eq!(
+            AppError::from_broker("", "order is completed").title,
+            "Order already completed"
+        );
+        assert_eq!(
+            AppError::from_broker("", "Maximum allowed order modifications exceeded.").title,
+            "This order cannot be changed again"
+        );
+        assert_eq!(
+            crate::angel::kite::kite_error(400, "MarginException", "xyz").title,
+            "Not enough money"
+        );
+        assert_eq!(
+            crate::angel::kite::kite_error(400, "HoldingException", "xyz").title,
+            "Not enough shares to sell"
+        );
         assert!(crate::angel::kotak::kotak_error(500, "", "Unexpected error").may_have_gone());
     }
 

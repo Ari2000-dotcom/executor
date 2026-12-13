@@ -6,10 +6,11 @@ const PROD: Record<string, { label: string; cls: string }> = {
   CARRYFORWARD: { label: "NRML", cls: "nrml" },
   DELIVERY: { label: "CNC", cls: "cnc" },
   MARGIN: { label: "MTF", cls: "" },
+  BO: { label: "BO", cls: "" },
 };
 
 const ABOUT: Record<string, string> = {
-  INTRADAY: "Intraday: closed the same day", CARRYFORWARD: "Normal: carried forward to later days", DELIVERY: "Cash and carry: delivery", MARGIN: "Margin",
+  INTRADAY: "Intraday: closed the same day", CARRYFORWARD: "Normal: carried forward to later days", DELIVERY: "Cash and carry: delivery", MARGIN: "Margin", BO: "Bracket order: carries its own target and stop loss",
 };
 
 export const productWord = (p: string) => PROD[p]?.label ?? p;

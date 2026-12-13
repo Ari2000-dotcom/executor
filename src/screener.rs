@@ -32,7 +32,11 @@ struct Last {
 impl Watched {
     /// Whether a reading has come in within this long.
     fn read_within(&self, age: Duration) -> bool {
-        self.0.lock().unwrap().at.is_some_and(|at| at.elapsed() < age)
+        self.0
+            .lock()
+            .unwrap()
+            .at
+            .is_some_and(|at| at.elapsed() < age)
     }
 
     /// Takes in a reading of the account: the screen's own reads land here too, so the broker is not asked twice.
@@ -46,7 +50,10 @@ impl Watched {
         };
         let found = book["issues"].as_array().cloned().unwrap_or_default();
         let now = Instant::now();
-        let since: HashMap<String, Instant> = found.iter().map(|i| (key(i), *last.since.get(&key(i)).unwrap_or(&now))).collect();
+        let since: HashMap<String, Instant> = found
+            .iter()
+            .map(|i| (key(i), *last.since.get(&key(i)).unwrap_or(&now)))
+            .collect();
         last.issues = found
             .into_iter()
             .map(|mut i| {
@@ -55,7 +62,13 @@ impl Watched {
             })
             .collect();
         last.since = since;
-        last.positions = book["positions"].as_array().into_iter().flatten().filter(|p| p["open"] == true).cloned().collect();
+        last.positions = book["positions"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|p| p["open"] == true)
+            .cloned()
+            .collect();
         last.error = None;
         last.at = Some(Instant::now());
     }
@@ -130,6 +143,12 @@ mod tests {
         assert_eq!(w.snapshot()["issues"][0]["confirmed"], true);
         w.failed(json!({"title": "no answer"}));
         let s = w.snapshot();
-        assert_eq!((s["positions"].as_array().unwrap().len(), s["error"]["title"].as_str()), (1, Some("no answer")));
+        assert_eq!(
+            (
+                s["positions"].as_array().unwrap().len(),
+                s["error"]["title"].as_str()
+            ),
+            (1, Some("no answer"))
+        );
     }
 }

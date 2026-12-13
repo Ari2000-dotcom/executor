@@ -23,7 +23,10 @@ pub mod kotak;
 
 /// Error texts were written for Angel One; say the name of the broker the account is with.
 pub fn words(mut e: AppError, broker: &str) -> AppError {
-    let fix = |t: &str| t.replace("Angel One", broker).replace("SmartAPI", "the broker's API");
+    let fix = |t: &str| {
+        t.replace("Angel One", broker)
+            .replace("SmartAPI", "the broker's API")
+    };
     e.title = fix(&e.title);
     e.message = fix(&e.message);
     e.hint = fix(&e.hint);
@@ -163,7 +166,8 @@ impl SlidingGate {
                 }
                 match q.front() {
                     Some(oldest) if q.len() >= self.limit => {
-                        self.window.saturating_sub(now.duration_since(*oldest)) + Duration::from_millis(2)
+                        self.window.saturating_sub(now.duration_since(*oldest))
+                            + Duration::from_millis(2)
                     }
                     _ => Duration::from_millis(2),
                 }
@@ -252,20 +256,26 @@ fn this_computer() -> (String, String) {
     static FOUND: std::sync::OnceLock<(String, String)> = std::sync::OnceLock::new();
     FOUND
         .get_or_init(|| {
-            let ip = std::env::var("ANGEL_LOCAL_IP").ok().filter(|x| !x.is_empty()).unwrap_or_else(|| {
-                std::net::UdpSocket::bind("0.0.0.0:0")
-                    .and_then(|sock| sock.connect("8.8.8.8:80").map(|_| sock))
-                    .and_then(|sock| sock.local_addr())
-                    .map(|a| a.ip().to_string())
-                    .unwrap_or_else(|_| "127.0.0.1".into())
-            });
-            let mac = std::env::var("ANGEL_MAC").ok().filter(|x| !x.is_empty()).unwrap_or_else(|| {
-                mac_address::get_mac_address()
-                    .ok()
-                    .flatten()
-                    .map(|m| m.to_string())
-                    .unwrap_or_else(|| "00:00:00:00:00:00".into())
-            });
+            let ip = std::env::var("ANGEL_LOCAL_IP")
+                .ok()
+                .filter(|x| !x.is_empty())
+                .unwrap_or_else(|| {
+                    std::net::UdpSocket::bind("0.0.0.0:0")
+                        .and_then(|sock| sock.connect("8.8.8.8:80").map(|_| sock))
+                        .and_then(|sock| sock.local_addr())
+                        .map(|a| a.ip().to_string())
+                        .unwrap_or_else(|_| "127.0.0.1".into())
+                });
+            let mac = std::env::var("ANGEL_MAC")
+                .ok()
+                .filter(|x| !x.is_empty())
+                .unwrap_or_else(|| {
+                    mac_address::get_mac_address()
+                        .ok()
+                        .flatten()
+                        .map(|m| m.to_string())
+                        .unwrap_or_else(|| "00:00:00:00:00:00".into())
+                });
             (ip, mac)
         })
         .clone()
@@ -308,7 +318,13 @@ impl Angel {
     /// A client that is already logged in to a pretend broker at `address`.
     #[cfg(test)]
     pub async fn pretend(address: String) -> Self {
-        let mut angel = Angel::with_proxy(broadcast::channel(256).0, watch::channel(None).0, None, Broker::Angel, "test");
+        let mut angel = Angel::with_proxy(
+            broadcast::channel(256).0,
+            watch::channel(None).0,
+            None,
+            Broker::Angel,
+            "test",
+        );
         angel.base = address;
         *angel.creds.write().await = Some(Creds {
             api_key: "k".into(),
@@ -391,7 +407,11 @@ impl Angel {
 
     /// The connections this account sends on when it has no proxy.
     fn client(&self) -> &reqwest::Client {
-        if self.warmed.load(std::sync::atomic::Ordering::Relaxed) { &self.own } else { &self.http }
+        if self.warmed.load(std::sync::atomic::Ordering::Relaxed) {
+            &self.own
+        } else {
+            &self.http
+        }
     }
 
     /// Opens, or keeps open, a connection to the broker so the next order does not wait for one to be made.
@@ -413,8 +433,15 @@ impl Angel {
                 None => return,
             },
         };
-        if client.head(base).timeout(Duration::from_secs(5)).send().await.is_ok() {
-            self.warmed.store(true, std::sync::atomic::Ordering::Relaxed);
+        if client
+            .head(base)
+            .timeout(Duration::from_secs(5))
+            .send()
+            .await
+            .is_ok()
+        {
+            self.warmed
+                .store(true, std::sync::atomic::Ordering::Relaxed);
         }
     }
 
@@ -426,12 +453,21 @@ impl Angel {
         static FOUND: tokio::sync::OnceCell<String> = tokio::sync::OnceCell::const_new();
         let got = FOUND
             .get_or_try_init(|| async {
-                let r = self.http.get("https://api.ipify.org").timeout(Duration::from_secs(5)).send().await;
+                let r = self
+                    .http
+                    .get("https://api.ipify.org")
+                    .timeout(Duration::from_secs(5))
+                    .send()
+                    .await;
                 let t = match r {
                     Ok(r) => r.text().await.unwrap_or_default().trim().to_string(),
                     Err(_) => String::new(),
                 };
-                if t.len() < 46 && !t.is_empty() { Ok(t) } else { Err(()) }
+                if t.len() < 46 && !t.is_empty() {
+                    Ok(t)
+                } else {
+                    Err(())
+                }
             })
             .await;
         if let Ok(t) = got {
@@ -478,7 +514,12 @@ impl Angel {
     }
 
     pub async fn api_secret(&self) -> Option<String> {
-        self.creds.read().await.as_ref().map(|c| c.api_secret.clone()).filter(|s| !s.is_empty())
+        self.creds
+            .read()
+            .await
+            .as_ref()
+            .map(|c| c.api_secret.clone())
+            .filter(|s| !s.is_empty())
     }
 
     pub fn emit(&self, kind: &str, body: Value) {
@@ -519,7 +560,11 @@ impl Angel {
                 })?;
                 (client, &p.base, p.public_ip().await)
             }
-            None => (self.client(), &self.base, self.public_ip.read().await.clone()),
+            None => (
+                self.client(),
+                &self.base,
+                self.public_ip.read().await.clone(),
+            ),
         };
         let public = if public.is_empty() {
             self.local_ip.clone()
@@ -1058,8 +1103,15 @@ impl Angel {
 
     /// Best bid, best ask and last price for several contracts `(exchange, token, symbol)`. Empty for a broker
     /// that is only asked for the last price.
-    pub async fn depth(&self, wanted: &[(String, String, String)]) -> Result<Vec<((String, String), crate::market::Quote)>, AppError> {
-        let figure = |v: &Value| v.as_f64().or_else(|| v.as_str().and_then(|s| s.parse().ok())).unwrap_or(0.0);
+    pub async fn depth(
+        &self,
+        wanted: &[(String, String, String)],
+    ) -> Result<Vec<((String, String), crate::market::Quote)>, AppError> {
+        let figure = |v: &Value| {
+            v.as_f64()
+                .or_else(|| v.as_str().and_then(|s| s.parse().ok()))
+                .unwrap_or(0.0)
+        };
         let quote = |v: &Value, last: &str| crate::market::Quote {
             bid: figure(&v["depth"]["buy"][0]["price"]),
             ask: figure(&v["depth"]["sell"][0]["price"]),
@@ -1067,9 +1119,14 @@ impl Angel {
         };
         let mut out = vec![];
         if self.is_kite() {
-            let names: Vec<(String, String)> = wanted.iter().map(|w| ("i".to_string(), format!("{}:{}", w.0, w.2))).collect();
+            let names: Vec<(String, String)> = wanted
+                .iter()
+                .map(|w| ("i".to_string(), format!("{}:{}", w.0, w.2)))
+                .collect();
             self.gates.quote.wait().await;
-            let d = self.kite(Method::GET, "/quote", &names, kite::Body::None).await?;
+            let d = self
+                .kite(Method::GET, "/quote", &names, kite::Body::None)
+                .await?;
             for w in wanted {
                 let row = &d[format!("{}:{}", w.0, w.2)];
                 if !row.is_null() {
@@ -1097,7 +1154,10 @@ impl Angel {
                 .await?["data"]
                 .clone();
             for row in d["fetched"].as_array().into_iter().flatten() {
-                out.push(((s(row, "exchange"), s(row, "symbolToken")), quote(row, "ltp")));
+                out.push((
+                    (s(row, "exchange"), s(row, "symbolToken")),
+                    quote(row, "ltp"),
+                ));
             }
         }
         Ok(out)
@@ -1366,7 +1426,7 @@ fn tried(mut e: AppError) -> AppError {
 
 // CDS and BCD (currency) are offered for Zerodha only: the Angel One instrument list leaves them out.
 const EXCHANGES: [&str; 8] = ["NSE", "BSE", "NFO", "MCX", "BFO", "CDS", "BCD", "NCO"];
-const PRODUCTS: [&str; 4] = ["DELIVERY", "CARRYFORWARD", "MARGIN", "INTRADAY"];
+const PRODUCTS: [&str; 5] = ["DELIVERY", "CARRYFORWARD", "MARGIN", "INTRADAY", "BO"];
 const ORDER_TYPES: [&str; 4] = ["MARKET", "LIMIT", "STOPLOSS_LIMIT", "STOPLOSS_MARKET"];
 
 fn pick<'a>(v: &Value, k: &str, allowed: &[&'a str], what: &str) -> Result<&'a str, AppError> {
@@ -1486,6 +1546,28 @@ pub fn build_place(v: &Value) -> Result<Value, AppError> {
     if s(v, "scripconsent").eq_ignore_ascii_case("yes") {
         o["scripconsent"] = json!("yes");
     }
+    // Angel One's bracket order: a limit entry that carries its own target and stop loss, each in points from the
+    // price. (The documents name the fields only; points is what Angel One's forum answer shows.)
+    if product == "BO" {
+        if ordertype != "LIMIT" || duration != "DAY" {
+            return Err(AppError::input(
+                "A bracket order is a limit order, valid for the day.",
+            ));
+        }
+        let target = num(v, "squareoff").unwrap_or(0.0);
+        let stop = num(v, "stoploss").unwrap_or(0.0);
+        if target <= 0.0 || stop <= 0.0 {
+            return Err(AppError::input(
+                "A bracket order needs a target and a stop loss, each in points from your price.",
+            ));
+        }
+        if (side == "BUY" && stop >= price) || (side == "SELL" && target >= price) {
+            return Err(AppError::input("Those points would put an exit at or below zero. They are a distance from your price, not a price."));
+        }
+        o["variety"] = json!("ROBO");
+        o["squareoff"] = json!(price_str(target));
+        o["stoploss"] = json!(price_str(stop));
+    }
     Ok(o)
 }
 
@@ -1537,6 +1619,28 @@ pub fn build_modify(v: &Value) -> Result<Value, AppError> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_bracket_order_carries_its_target_and_stop_loss_in_points() {
+        let mut o = json!({"exchange":"NSE","tradingsymbol":"X","symboltoken":"1","transactiontype":"BUY","ordertype":"LIMIT",
+            "producttype":"BO","duration":"DAY","quantity":1,"price":"152.30","squareoff":"20","stoploss":"10"});
+        let b = build_place(&o).unwrap();
+        assert_eq!(
+            (
+                b["variety"].as_str(),
+                b["squareoff"].as_str(),
+                b["stoploss"].as_str()
+            ),
+            (Some("ROBO"), Some("20.00"), Some("10.00"))
+        );
+        o["stoploss"] = json!("0");
+        assert!(build_place(&o).is_err());
+        o["stoploss"] = json!("200");
+        assert!(build_place(&o).is_err());
+        o["stoploss"] = json!("10");
+        o["ordertype"] = json!("MARKET");
+        assert!(build_place(&o).is_err());
+    }
+
     #[tokio::test]
     async fn a_stop_loss_takes_the_next_free_place_ahead_of_waiting_entries() {
         let gate = std::sync::Arc::new(SlidingGate::new(2, 100));
@@ -1546,11 +1650,19 @@ mod tests {
         let run = |name: &'static str, first: bool| {
             let (gate, order) = (gate.clone(), order.clone());
             tokio::spawn(async move {
-                if first { gate.wait_first().await } else { gate.wait().await }
+                if first {
+                    gate.wait_first().await
+                } else {
+                    gate.wait().await
+                }
                 order.lock().unwrap().push(name);
             })
         };
-        let entries = [run("entry", false), run("entry", false), run("entry", false)];
+        let entries = [
+            run("entry", false),
+            run("entry", false),
+            run("entry", false),
+        ];
         tokio::time::sleep(Duration::from_millis(20)).await;
         run("stop", true).await.unwrap();
         for e in entries {
@@ -1685,7 +1797,11 @@ mod tests {
     async fn a_used_up_allowance_still_lets_exits_and_stop_losses_go() {
         let angel = Angel::pretend(String::new()).await;
         for _ in 0..480 {
-            angel.budget.lock().await.push_back(std::time::Instant::now());
+            angel
+                .budget
+                .lock()
+                .await
+                .push_back(std::time::Instant::now());
         }
         assert!(angel.spend(false).await.is_err());
         assert!(angel.spend(true).await.is_ok());
