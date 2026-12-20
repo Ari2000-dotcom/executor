@@ -21,6 +21,6 @@
   "dependencies": {
     "@tanstack/query-core": "^5.108.7",
     "lucide-solid": "^1.91.0",
-    "solid-js": "^1.9.21"
+    "solid-js": "^2.0.5"
   }
 }
