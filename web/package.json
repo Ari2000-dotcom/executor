@@ -20,7 +20,7 @@
   },
   "dependencies": {
     "@tanstack/query-core": "^5.108.7",
-    "lucide-solid": "^1.91.0",
+    "lucide-solid": "^1.94.0",
     "solid-js": "^1.9.21"
   }
 }
